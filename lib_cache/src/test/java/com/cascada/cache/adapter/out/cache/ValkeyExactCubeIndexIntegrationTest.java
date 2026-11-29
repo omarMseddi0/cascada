@@ -151,6 +151,52 @@ class ValkeyExactCubeIndexIntegrationTest {
                 .extracting(ExactCubeFragment::bucketKey).containsExactly(wantedKey);
     }
 
+    @Test void scopedFlushPreservesUnaffectedBucketPostings() {
+        var source = new ExactCubeSource("facts", "table", "schema", "semantics", "policy", Map.of(), true);
+        var population = new CubePopulation(source, "ts", "", "amount");
+        var backend = valkey.cache(new PortableFrameSerializer());
+        var store = backend.exactCubeStore();
+        var fence = backend.warmingGeneration().orElseThrow();
+        var frame = ResultFrame.builder().column("cube_sum", ColumnType.LONG).row(2L).build();
+        var ttl = Duration.ofMinutes(5);
+        var grain = List.of("region");
+        String preserved = "QC:V4:B86400:review:86400";
+        assertThat(store.storeBucket("QC:V4:B86400:review:0", frame, ttl, fence,
+                population, new CubeInterval(0, 86400), grain, "mean")).isTrue();
+        assertThat(store.storeBucket(preserved, frame, ttl, fence,
+                population, new CubeInterval(86400, 172800), grain, "mean")).isTrue();
+        var measure = Set.of(CubeMeasure.SUM);
+        var range = new CubeInterval(86400, 172800);
+        assertThat(store.candidates(population, range, grain, measure)).hasSize(1);
+        assertThat(backend.flush(com.cascada.cache.domain.admin.CacheScope.forBuckets(86400, Set.of(0L))))
+                .isEqualTo(1);
+        var payload = backend.existsForKeys(List.of(preserved));
+        var shortlist = store.candidates(population, range, grain, measure);
+        assertThat(payload).containsExactly(true);
+        assertThat(shortlist).extracting(ExactCubeFragment::bucketKey).containsExactly(preserved);
+    }
+
+    @Test void refreshReplacesThePostingForAnOrdinaryBucket() {
+        var source = new ExactCubeSource("facts", "table", "schema", "semantics", "policy", Map.of(), true);
+        var population = new CubePopulation(source, "ts", "", "amount");
+        var backend = valkey.cache(new PortableFrameSerializer());
+        var store = backend.exactCubeStore();
+        var fence = backend.warmingGeneration().orElseThrow();
+        var range = new CubeInterval(0, 86400);
+        var ttl = Duration.ofMinutes(5);
+        var grain = List.of("region");
+        String key = "QC:V4:B86400:review:0";
+        for (long value = 1; value <= 5; value++) {
+            var frame = ResultFrame.builder().column("cube_sum", ColumnType.LONG).row(value).build();
+            assertThat(store.storeBucket(key, frame, ttl, fence, population, range, grain, "mean")).isTrue();
+        }
+        var shortlist = store.candidates(population, range, grain, Set.of(CubeMeasure.SUM));
+        var present = new java.util.ArrayList<Integer>();
+        store.visitBuckets(shortlist, (i, payload) -> { if (payload.isPresent()) present.add(i); });
+        assertThat(shortlist).hasSize(1);
+        assertThat(present).hasSize(1);
+    }
+
     private static long calls(String info, String command) {
         String prefix = "cmdstat_" + command + ":calls=";
         return info.lines().filter(line -> line.startsWith(prefix)).findFirst()

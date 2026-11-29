@@ -16,7 +16,7 @@ final class ExactCubeSql {
             String key = grain.get(i);
             select.add(key + " AS cube_k" + i);
         }
-        select.add("COUNT(*) AS cube_rows");
+        select.add("COUNT(" + quote(query.input()) + ") AS cube_rows");
         for (var measure : measures.stream().sorted().toList()) {
             select.add(measure.name() + "(" + quote(query.input()) + ") AS " + measure.stateLabel());
         }

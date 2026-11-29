@@ -242,8 +242,9 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
                     }, serializer::deserialize, (index, outcome) -> {
                         if (outcome.corruption() != null) {
                             String key = keys.get(index);
-                            LOGGER.warning("evicting undecodable cache bucket " + key);
-                            evict(key);
+                            LOGGER.warning("rejecting undecodable cache bucket " + key);
+                            ValkeyExactCubeStore.removeCorruptBucket(connection.sync(), key,
+                                    values.get(index - chunk.startIndex()).getValue(), toBytes(REVISION_KEY), newToken());
                         }
                         visitor.accept(index, outcome.frame());
                     }, decodeTasks);
@@ -274,9 +275,7 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
 
     @Override
     public void evict(String key) {
-        connection.sync().eval("redis.call('DEL', KEYS[1]); redis.call('SET', KEYS[2], ARGV[1]); return 1",
-                io.lettuce.core.ScriptOutputType.INTEGER, new byte[][] {toBytes(key), toBytes(REVISION_KEY)},
-                newToken());
+        ValkeyExactCubeStore.removeBuckets(connection.sync(), toBytes(REVISION_KEY), newToken(), List.of(toBytes(key)));
     }
 
     @Override public Optional<String> warmingGeneration() { return token(WARMING_GENERATION_KEY); }
@@ -312,8 +311,7 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
     }
 
     public ExactCubeStorePort exactCubeStore() {
-        return new ValkeyExactCubeStore(this, connection.sync(), serializer,
-                () -> warmingGeneration().orElseThrow(), WARMING_GENERATION_KEY, REVISION_KEY);
+        return new ValkeyExactCubeStore(this, connection.sync(), serializer, WARMING_GENERATION_KEY, REVISION_KEY);
     }
 
     @Override public Optional<Duration> remainingTimeToLive(List<String> keys) {
@@ -375,25 +373,28 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
         ScanCursor cursor = ScanCursor.INITIAL;
         do {
             KeyScanCursor<byte[]> page = sync.scan(cursor, ScanArgs.Builder.limit(512));
-            List<byte[]> bucketKeys = new ArrayList<>();
+            List<byte[]> cacheKeys = new ArrayList<>();
             for (byte[] keyBytes : page.getKeys()) {
                 String key = new String(keyBytes, StandardCharsets.UTF_8);
                 if (CacheKeyConstants.isBucketKey(key)) {
-                    bucketKeys.add(keyBytes);
+                    bucketCount++;
+                    cacheKeys.add(keyBytes);
+                } else if (isExactKey(key)) {
+                    cacheKeys.add(keyBytes);
                 }
             }
 
             // Async commands auto-flush individually. Awaiting them only after submission gives
             // one pipelined page instead of one network round trip per bucket; we deliberately do
             // not disable auto-flush because the connection is shared with concurrent cache reads.
-            List<RedisFuture<Long>> memoryFutures = new ArrayList<>(bucketKeys.size());
-            for (byte[] key : bucketKeys) {
+            List<RedisFuture<Long>> memoryFutures = new ArrayList<>(cacheKeys.size());
+            for (byte[] key : cacheKeys) {
                 memoryFutures.add(async.memoryUsage(key));
             }
             List<byte[]> fallbackKeys = new ArrayList<>();
             totalBytes += awaiting("MEMORY USAGE", () -> cancelAll(memoryFutures), () -> {
                 long pageBytes = 0L;
-                for (int index = 0; index < bucketKeys.size(); index++) {
+                for (int index = 0; index < cacheKeys.size(); index++) {
                     Long memoryUsage;
                     try {
                         memoryUsage = await(memoryFutures.get(index));
@@ -403,7 +404,9 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
                         memoryUsage = null;
                     }
                     if (memoryUsage == null) {
-                        fallbackKeys.add(bucketKeys.get(index));
+                        if (CacheKeyConstants.isBucketKey(new String(cacheKeys.get(index), StandardCharsets.UTF_8))) {
+                            fallbackKeys.add(cacheKeys.get(index));
+                        }
                     } else {
                         pageBytes += memoryUsage;
                     }
@@ -423,7 +426,6 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
                 }
                 return pageBytes;
             });
-            bucketCount += bucketKeys.size();
             cursor = page;
         } while (!cursor.isFinished());
 
@@ -452,14 +454,20 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
             for (byte[] key : page.getKeys()) {
                 String name = new String(key, StandardCharsets.UTF_8);
                 if (scope.matches(name)) buckets.add(key);
-                if (scope.isEverything() && name.startsWith(ValkeyExactCubeStore.PREFIX)) exactKeys.add(key);
+                if (scope.isEverything() && isExactKey(name)) exactKeys.add(key);
             }
-            if (!buckets.isEmpty()) purged += sync.del(buckets.toArray(byte[][]::new));
+            if (!buckets.isEmpty()) {
+                purged += ValkeyExactCubeStore.removeBuckets(sync, toBytes(REVISION_KEY), newToken(), buckets);
+            }
             if (!exactKeys.isEmpty()) sync.del(exactKeys.toArray(byte[][]::new));
             cursor = page;
         } while (!cursor.isFinished());
         sync.set(toBytes(REVISION_KEY), newToken());
         return purged;
+    }
+
+    private static boolean isExactKey(String key) {
+        return key.startsWith(ValkeyExactCubeStore.PREFIX) || key.startsWith(ValkeyExactCubeStore.LEGACY_PREFIX);
     }
 
     private byte[] toBytes(String key) {

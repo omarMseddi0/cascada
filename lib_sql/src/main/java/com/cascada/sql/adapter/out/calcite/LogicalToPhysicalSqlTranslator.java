@@ -7,6 +7,7 @@ import com.cascada.sql.exception.UnsupportedSqlException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -108,9 +109,10 @@ public final class LogicalToPhysicalSqlTranslator implements LogicalSqlTranslato
                 projectionAliases, registeredTable);
         String sentinel = SqlTrees.unusedSentinel(logicalSql, DELTA_TABLE_SENTINEL_PREFIX);
         replaceTableWithSentinel(select, from, sentinel);
-        String qualifier = from.getKind() == SqlKind.AS
+        boolean fromHasAlias = from.getKind() == SqlKind.AS;
+        String qualifier = fromHasAlias
                 ? SqlTrees.lastName(((SqlCall) from).operand(1)) : logicalTableName;
-        SqlNode renamedRoot = parsed.accept(renamer(registeredTable, aliasReferences, qualifier));
+        SqlNode renamedRoot = parsed.accept(renamer(registeredTable, aliasReferences, qualifier, fromHasAlias));
         applyTimeBucketingIfGrouped(extractSelect(renamedRoot), registeredTable);
 
         return CalciteSql.unparse(renamedRoot).replace(sentinel, SqlTrees.deltaSource(registeredTable.deltaPath()));
@@ -137,7 +139,8 @@ public final class LogicalToPhysicalSqlTranslator implements LogicalSqlTranslato
 
     // --- column renaming -------------------------------------------------------------------------
 
-    private SqlShuttle renamer(RegisteredTable table, Set<SqlIdentifier> aliasReferences, String qualifier) {
+    private SqlShuttle renamer(RegisteredTable table, Set<SqlIdentifier> aliasReferences, String qualifier,
+                               boolean fromHasAlias) {
         return new SqlShuttle() {
             @Override
             public SqlNode visit(SqlCall call) {
@@ -153,14 +156,18 @@ public final class LogicalToPhysicalSqlTranslator implements LogicalSqlTranslato
             @Override
             public SqlNode visit(SqlIdentifier identifier) {
                 if (aliasReferences.contains(identifier) || identifier.names.size() > 1
-                        && (identifier.names.size() != 2 || !identifier.names.getFirst().equals(qualifier))) {
+                        && (identifier.names.size() != 2 || !identifier.names.getFirst().equalsIgnoreCase(qualifier))) {
                     return identifier;
                 }
                 String simple = lastName(identifier);
                 Optional<String> physical = table.physicalColumnFor(simple);
-                return physical
-                        .<SqlNode>map(name -> new SqlIdentifier(name, identifier.getParserPosition()))
-                        .orElse(identifier);
+                return physical.<SqlNode>map(name -> {
+                    if (identifier.names.size() == 2 && !identifier.names.getFirst().equals(qualifier)
+                            && fromHasAlias) {
+                        return new SqlIdentifier(List.of(identifier.names.getFirst(), name), identifier.getParserPosition());
+                    }
+                    return new SqlIdentifier(name, identifier.getParserPosition());
+                }).orElse(identifier);
             }
         };
     }

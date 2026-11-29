@@ -18,4 +18,10 @@ public final class CacheKeyFactory {
                 + ":" + queryHash.value()
                 + ":" + bucketStartTimestampSeconds;
     }
+
+    /** Distinguishes certified buckets from old buckets and other source or access populations. */
+    public static String buildCertifiedBucketKey(QueryHash queryHash, long start, long width, String certificate) {
+        return CacheKeyConstants.CACHE_KEY_PREFIX + ":B" + width + ":" + queryHash.value()
+                + ":cert:" + java.util.Objects.requireNonNull(certificate) + ":" + start;
+    }
 }

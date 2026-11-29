@@ -24,6 +24,11 @@ public interface ExactCubeStorePort {
     void visitBuckets(List<ExactCubeFragment> manifests, BiConsumer<Integer, Optional<ResultFrame>> visitor);
 
     /** Atomically writes the ordinary bucket and adds metadata that references that same value. */
+    default boolean storeBucket(String key, ResultFrame frame, Duration ttl, String generation, CubePopulation population,
+                                CubeInterval interval, List<String> grain, String averageAlias) {
+        return storeBucket(key, frame, ttl, generation, population, interval, grain, averageAlias, "");
+    }
+
     boolean storeBucket(String key, ResultFrame frame, Duration ttl, String generation, CubePopulation population,
-                        CubeInterval interval, List<String> grain, String averageAlias);
+                        CubeInterval interval, List<String> grain, String averageAlias, String sourceCertificate);
 }

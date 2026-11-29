@@ -22,6 +22,7 @@ import java.util.Set;
 
 /** Checked integral state reduced using the normal bucket merge workers. */
 final class ExactCubeState {
+    // At this count, all intermediate sums of signed 32-bit inputs are exact as doubles.
     private static final long MAX_PRESENT = 1L << 22;
     private final ExactCubeQuery query;
     private final ExactCubeSource source;

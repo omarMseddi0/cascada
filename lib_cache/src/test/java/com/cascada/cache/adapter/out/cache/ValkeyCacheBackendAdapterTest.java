@@ -278,7 +278,8 @@ class ValkeyCacheBackendAdapterTest {
         RedisCommands<byte[], byte[]> sync = proxy(RedisCommands.class, (proxy, method, args) -> {
             assertEquals("eval", method.getName());
             deletedKeys.add(text(((byte[][]) args[2])[0]));
-            assertEquals("QC:V4:revision", text(((byte[][]) args[2])[1]));
+            assertEquals("QC:V4:revision", text(((byte[][]) args[2])[2]));
+            assertEquals("kbad", text(((byte[][]) args[3])[0]));
             return 1L;
         });
         ExecutorService decodeExecutor = Executors.newFixedThreadPool(2);

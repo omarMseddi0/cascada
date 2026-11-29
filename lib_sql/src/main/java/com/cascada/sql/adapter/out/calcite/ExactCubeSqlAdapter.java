@@ -9,6 +9,7 @@ import com.cascada.cache.domain.model.cube.CubeMeasure;
 import com.cascada.cache.domain.model.cube.CubeOperation;
 import com.cascada.cache.domain.model.cube.CubeProjection;
 import com.cascada.cache.domain.model.cube.CubeSort;
+import com.cascada.sql.domain.model.TimeDimensionMap;
 import com.cascada.sql.exception.UnsupportedSqlException;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -40,10 +41,12 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
             SqlKind.LESS_THAN, SqlKind.LESS_THAN_OR_EQUAL, SqlKind.IS_NULL, SqlKind.IS_NOT_NULL);
     private final Set<String> paths;
     private final String timeColumn;
+    private final TimeDimensionMap timeDimensions;
 
     public ExactCubeSqlAdapter(Set<String> paths, String timeColumn) {
         this.paths = Set.copyOf(paths);
         this.timeColumn = timeColumn;
+        this.timeDimensions = new TimeDimensionMap(Set.of(timeColumn));
     }
 
     @Override
@@ -52,6 +55,25 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         try {
             return Optional.of(extract(physicalSql));
         } catch (IllegalArgumentException | ArithmeticException | UnsupportedSqlException ineligible) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public Optional<String> ordinarySource(String physicalSql) {
+        try {
+            SqlNode root = CalciteSql.parseQuery(physicalSql);
+            if (root instanceof SqlOrderBy order) root = order.query;
+            if (!(root instanceof SqlSelect select)) return Optional.empty();
+            SqlNode from = select.getFrom();
+            if (from instanceof SqlCall alias && alias.getKind() == SqlKind.AS && alias.operandCount() != 2) {
+                return Optional.empty();
+            }
+            if (!(SqlTrees.stripAlias(from) instanceof SqlIdentifier id)
+                    || id.names.size() != 2 || !id.names.getFirst().equalsIgnoreCase("delta")
+                    || !paths.contains(id.names.getLast())) return Optional.empty();
+            return Optional.of(id.names.getLast());
+        } catch (UnsupportedSqlException unsupported) {
             return Optional.empty();
         }
     }
@@ -117,20 +139,17 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         Long lower = null;
         Long upper = null;
         for (SqlNode node : conjuncts) {
-            if (node instanceof SqlCall call && call.operandCount() == 2
-                    && call.operand(0) instanceof SqlIdentifier id && column(id, qualifier).equals(timeColumn)) {
-                if (call.getKind() == SqlKind.GREATER_THAN_OR_EQUAL || call.getKind() == SqlKind.GREATER_THAN) {
-                    long value = number(call.operand(1));
-                    long start = call.getKind() == SqlKind.GREATER_THAN ? Math.incrementExact(value) : value;
-                    lower = lower == null ? start : Math.max(lower, start);
-                    continue;
+            var bound = TimeBoundClassifier.classify(node, timeDimensions);
+            if (bound != null) {
+                for (SqlNode operand : ((SqlCall) node).getOperandList()) {
+                    if (operand instanceof SqlIdentifier id) require(id.getSimple().equals(timeColumn));
                 }
-                if (call.getKind() == SqlKind.LESS_THAN || call.getKind() == SqlKind.LESS_THAN_OR_EQUAL) {
-                    long value = number(call.operand(1));
-                    long end = call.getKind() == SqlKind.LESS_THAN_OR_EQUAL ? Math.incrementExact(value) : value;
+                if (bound.start() != null) lower = lower == null ? bound.start() : Math.max(lower, bound.start());
+                if (bound.end() != null) {
+                    long end = Math.incrementExact(bound.end());
                     upper = upper == null ? end : Math.min(upper, end);
-                    continue;
                 }
+                continue;
             }
             predicateTypes(node, predicateTypes);
             predicates.add(CalciteSql.unparse(node));

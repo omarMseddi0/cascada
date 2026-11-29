@@ -2,7 +2,7 @@
 
 Cascada is a Java lakehouse query engine that uses a time-bucketed cache to reuse results of analytical queries. It accepts SQL, identifies reusable cached buckets, executes missing ranges against Spark and Delta Lake, and merges partial results into the requested output. Queries that cannot safely use the cache take the direct execution path.
 
-The cache stores columnar result frames and supports in-memory and Valkey backends. Its merge pipeline combines aggregates across buckets, including reconstructing averages from sums and counts. Cache warming and query popularity tracking can prepare frequently used results in the background. The application exposes HTTP and gRPC APIs for queries, cache administration, and cluster lifecycle operations.
+The cache stores columnar result frames and uses Valkey for production storage. Its merge pipeline combines aggregates across buckets, including reconstructing averages from sums and counts. Cache warming and query popularity tracking can prepare frequently used results in the background. The application exposes HTTP and gRPC APIs for queries, cache administration, and cluster lifecycle operations.
 
 ## How it fits together
 
@@ -31,7 +31,11 @@ The reactor targets Java 21, Spark 4.1.1, Scala 2.13, and Delta Lake 4.1.0. The 
 
 Set `CASCADA_EXACT_CUBE_ENABLED=true` to opt in. The exact route uses Valkey manifests scoped to a registered Delta table identity, schema, SQL semantics, and the configured `CASCADA_EXACT_CUBE_ACCESS_SCOPE`. The default scope assumes all query callers have the same table visibility.
 
-Queries with complete coverage under their own query hash use the ordinary bucket merge before Delta metadata lookup or cross-shape planning. The normal warmer stores each bucket payload once. Eligible integral AVG buckets also get index metadata pointing to that bucket key and its source identity and schema. The existing warming change detector determines which completed buckets require refresh. Exact composition selects compatible buckets and combines them with ordinary Spark gap reads. The ordinary AVG route and cross-shape composition read the same stored SUM and COUNT ingredients. Composition uses the normal Valkey bucket reader and the shared partitioned frame accumulator. It can also supply a typed relation inside a CTE, join, or subquery. Filter narrowing requires the relevant key to survive in the stored grain. Existing bucket values are compressed whole frames, so row filtering is applied after decoding the selected buckets.
+Exact composition reuses closed buckets only while their Delta interval certificates match. Certificates bind the table identity, schema, SQL semantics, access scope and the active Delta files that may contribute rows to the interval, including deletion vectors. Warming checks the planned Spark scan before publication. Writes to a different interval can leave a certificate valid when Delta can exclude the changed files. Residual and outer Spark SQL use ordinary latest reads. Composition checks used bucket certificates again before returning a result.
+
+The same-query fast path and cross-shape plans share the certified ordinary bucket payload. Earlier unverified keys cannot satisfy a certified read. Eligible integral AVG buckets publish a manifest without storing a second aggregate payload. Other supported ordinary bucket shapes can use the certified same-query path. The validation canary is optional and covers the changes its configured SQL can detect.
+
+Composition can supply a typed relation inside eligible CTEs, joins and subqueries. Filter narrowing requires the relevant key to survive in the stored grain. Stored values are compressed whole frames, so row filtering happens after decoding selected buckets.
 
 For the qualification suite, use JDK 21 and an isolated disposable Valkey database:
 

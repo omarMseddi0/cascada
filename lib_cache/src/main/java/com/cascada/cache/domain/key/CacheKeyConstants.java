@@ -12,7 +12,7 @@ public final class CacheKeyConstants {
     public static final String CACHE_KEY_PREFIX = "QC:V4";
 
     private static final Pattern BUCKET_KEY = Pattern.compile(
-            Pattern.quote(CACHE_KEY_PREFIX) + ":B[1-9][0-9]*:[^:]+:-?[0-9]+");
+            Pattern.quote(CACHE_KEY_PREFIX) + ":B[1-9][0-9]*:[^:]+(?::cert:[a-f0-9]{64})?:-?[0-9]+");
 
     /** Fixed key of the data-change canary baseline; deliberately not a bucket key, so flush keeps it. */
     public static final String VALIDATION_BASELINE_KEY = CACHE_KEY_PREFIX + ":validation:lookback_value";

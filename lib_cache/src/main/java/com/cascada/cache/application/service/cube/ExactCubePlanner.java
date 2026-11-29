@@ -37,10 +37,12 @@ public final class ExactCubePlanner {
         // Equal measure sets over the same interval can use the cheapest verified fragment.
         // Keep distinct measure sets so a shared read is still available to the optimizer.
         var byStart = new HashMap<Long, Map<CubeInterval, Map<Set<CubeMeasure>, ExactCubeFragment>>>();
+        boolean sharedCover = ingredients.size() == 2;
         for (var fragment : candidates) {
             QueryCancellation.requireCurrentActive();
             if (!ExactCubePlanChecker.compatible(query, population, fragment, bucketSeconds)
                     || Collections.disjoint(fragment.measures(), query.measures())) continue;
+            sharedCover &= fragment.measures().containsAll(query.measures());
             var interval = fragment.interval();
             starts.add(interval.start());
             starts.add(interval.end());
@@ -73,7 +75,7 @@ public final class ExactCubePlanner {
             long at = Math.min(first, second);
             for (var group : byStart.getOrDefault(at, Map.of()).values()) {
                 for (var fragment : group.values()) {
-                    advance(step, new CubeCoverEdge(fragment.interval(), fragment), ingredients,
+                    advance(step, new CubeCoverEdge(fragment.interval(), fragment), ingredients, sharedCover,
                             fragmentCost(fragment), directCost, best, queue);
                 }
             }
@@ -81,13 +83,13 @@ public final class ExactCubePlanner {
                 var interval = new CubeInterval(at, stop);
                 double cost = scanCost(interval, bucketSeconds);
                 if (step.cost() + cost >= directCost) break;
-                advance(step, new CubeCoverEdge(interval, null), ingredients, cost, directCost, best, queue);
+                advance(step, new CubeCoverEdge(interval, null), ingredients, sharedCover, cost, directCost, best, queue);
             }
         }
         return Optional.empty();
     }
 
-    private static void advance(CubeCoverStep step, CubeCoverEdge edge, List<CubeMeasure> ingredients,
+    private static void advance(CubeCoverStep step, CubeCoverEdge edge, List<CubeMeasure> ingredients, boolean sharedCover,
                                 double edgeCost, double directCost, Map<CubeCoverPosition, CubeCoverStep> best,
                                 PriorityQueue<CubeCoverStep> queue) {
         double cost = step.cost() + edgeCost;
@@ -102,8 +104,9 @@ public final class ExactCubePlanner {
 
         // A shared edge can occur only when both paths are at its start. Advancing
         // the earlier path first preserves the option to share at the next meeting point.
-        if (first) offer(new CubeCoverPosition(end, position.second()), step, edge, cost, best, queue);
-        if (second) offer(new CubeCoverPosition(position.first(), end), step, edge, cost, best, queue);
+        // If every edge supplies both ingredients, mirroring either path cannot cost more than their union.
+        if (!sharedCover && first) offer(new CubeCoverPosition(end, position.second()), step, edge, cost, best, queue);
+        if (!sharedCover && second) offer(new CubeCoverPosition(position.first(), end), step, edge, cost, best, queue);
         if (first && second) offer(new CubeCoverPosition(end, end), step, edge, cost, best, queue);
     }
 

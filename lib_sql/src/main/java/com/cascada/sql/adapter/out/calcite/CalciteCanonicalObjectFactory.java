@@ -144,7 +144,7 @@ public final class CalciteCanonicalObjectFactory implements SqlCanonicalizerPort
 
         return new CanonicalQueryObject(hashComponents, timeExtraction.timeRange().orElseThrow(), postProcessing,
                 metadata, flattenedSql, extractSourceSignature(select), projectionSignature, logicSignature,
-                select.getSelectList().stream().map(SqlTrees::outputName).toList());
+                select.getSelectList().stream().map(SqlTrees::outputName).toList(), sql);
     }
 
     private List<String> resolveOutputGroupNames(SqlSelect select, List<String> groupBy) {

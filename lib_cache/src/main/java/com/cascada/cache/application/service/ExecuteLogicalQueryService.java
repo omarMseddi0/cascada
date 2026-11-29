@@ -7,6 +7,7 @@ import com.cascada.cache.application.port.out.QueryExecutorPort;
 import com.cascada.cache.application.port.out.SqlCanonicalizerPort;
 import com.cascada.cache.application.model.query.QueryResult;
 import com.cascada.cache.application.service.cube.ExactCubeExecution;
+import com.cascada.cache.application.service.cube.BucketSourceResolver;
 import com.cascada.cache.domain.model.query.CanonicalQueryObject;
 import com.cascada.cache.exception.UncacheableQueryException;
 import java.util.Objects;
@@ -20,6 +21,7 @@ public final class ExecuteLogicalQueryService implements ExecuteLogicalQueryUseC
     private final ExecuteCachedQueryUseCase executeCachedQuery;
     private final QueryExecutorPort executor;
     private final ExactCubeExecution exactCube;
+    private final BucketSourceResolver bucketSources;
 
     public ExecuteLogicalQueryService(LogicalSqlTranslatorPort translator,
                                      SqlCanonicalizerPort canonicalizer,
@@ -32,7 +34,16 @@ public final class ExecuteLogicalQueryService implements ExecuteLogicalQueryUseC
                                      SqlCanonicalizerPort canonicalizer,
                                      ExecuteCachedQueryUseCase executeCachedQuery,
                                      QueryExecutorPort executor, ExactCubeExecution exactCube) {
+        this(translator, canonicalizer, executeCachedQuery, executor, exactCube, null);
+    }
+
+    public ExecuteLogicalQueryService(LogicalSqlTranslatorPort translator,
+                                     SqlCanonicalizerPort canonicalizer,
+                                     ExecuteCachedQueryUseCase executeCachedQuery,
+                                     QueryExecutorPort executor, ExactCubeExecution exactCube,
+                                     BucketSourceResolver bucketSources) {
         this.exactCube = exactCube;
+        this.bucketSources = bucketSources;
         this.executor = Objects.requireNonNull(executor, "executor");
         this.translator = Objects.requireNonNull(translator, "translator");
         this.canonicalizer = Objects.requireNonNull(canonicalizer, "canonicalizer");
@@ -44,11 +55,7 @@ public final class ExecuteLogicalQueryService implements ExecuteLogicalQueryUseC
         String physicalSql = translator.translateToPhysicalSql(logicalSql);
         var canonical = canonicalize(physicalSql);
         if (exactCube == null) return executeLegacy(physicalSql, canonical);
-        if (canonical.isPresent()) {
-            var directHit = executeCachedQuery.tryReadComplete(canonical.get());
-            if (directHit.isPresent()) return directHit.get();
-        }
-        return exactCube.execute(physicalSql, () -> executeLegacy(physicalSql, canonical));
+        return exactCube.execute(physicalSql, canonical, executeCachedQuery);
     }
 
     private Optional<CanonicalQueryObject> canonicalize(String physicalSql) {
@@ -60,6 +67,10 @@ public final class ExecuteLogicalQueryService implements ExecuteLogicalQueryUseC
     }
 
     private QueryResult executeLegacy(String physicalSql, Optional<CanonicalQueryObject> canonical) {
+        if (bucketSources != null && canonical.filter(executeCachedQuery::permitsBucketReads).isPresent()
+                && bucketSources.hasNonIntegralTime(physicalSql)) {
+            return new QueryResult(executor.execute(physicalSql), false);
+        }
         return canonical.map(executeCachedQuery::execute)
                 .orElseGet(() -> new QueryResult(executor.execute(physicalSql), false));
     }

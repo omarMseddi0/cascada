@@ -4,6 +4,8 @@ import com.cascada.cache.adapter.out.cache.ValkeyCacheBackendAdapter;
 import com.cascada.cache.application.port.out.ExactCubeStorePort;
 import com.cascada.cache.application.service.ExecuteLogicalQueryService;
 import com.cascada.cache.application.service.cube.ExactCubeExecution;
+import com.cascada.cache.application.service.cube.BucketSourceResolver;
+import com.cascada.cache.application.model.query.BucketSourceBinding;
 import com.cascada.cache.domain.model.cube.CubeInterval;
 import com.cascada.cache.domain.model.cube.CubeMeasure;
 import com.cascada.cache.domain.model.cube.CubePopulation;
@@ -304,11 +306,11 @@ class ExactCubeDifferentialIntegrationTest {
             var direct = entry.query(producer);
             check(producer, false, direct, "same-query-cache");
             assertThat(direct.servedThroughCache()).isTrue();
-            assertThat(tracked.sourceChecks.sum()).isEqualTo(checksBefore);
+            assertThat(tracked.sourceChecks.sum()).isEqualTo(checksBefore + 1);
             assertThat(tracked.calls).isEmpty();
 
             var result = entry.query(consumer);
-            assertThat(tracked.sourceChecks.sum()).isEqualTo(checksBefore + 1);
+            assertThat(tracked.sourceChecks.sum()).isEqualTo(checksBefore + 2);
             check(consumer, true, result, "exact-cube");
             assertThat(result.exactCubeTrace().fragments()).extracting(ExactCubeFragment::bucketKey)
                     .containsExactlyInAnyOrderElementsOf(keys);
@@ -321,7 +323,7 @@ class ExactCubeDifferentialIntegrationTest {
             try (normal) {
                 tracked.calls.clear();
                 check(producer, false, normal.executeLogicalQueryUseCase().query(producer), null);
-                assertThat(tracked.calls).isEmpty();
+                assertThat(tracked.calls).containsExactly(translated(producer));
             }
         }
     }
@@ -506,8 +508,7 @@ class ExactCubeDifferentialIntegrationTest {
             var warmer = factory.warmCacheUseCase();
             warmer.recordQuery(hash, canonical);
             assertThat(warmer.warmLookbackWindow(30 * DAY, Duration.ofDays(15)).bucketsWarmed()).isEqualTo(15);
-            var sameQueryKeys = java.util.stream.LongStream.range(15, 30).mapToObj(day ->
-                    com.cascada.cache.domain.key.CacheKeyFactory.buildBucketKey(hash, day * DAY, DAY)).toList();
+            var sameQueryKeys = certifiedKeys(hash, 15, 30, DAY, SCOPE);
             factory.cacheBackendForShutdown().visitKeys(sameQueryKeys, (index, bucket) ->
                     assertThat(bucket).hasValueSatisfying(frame -> assertThat(frame.rowCount()).isEqualTo(310)));
 
@@ -589,14 +590,15 @@ class ExactCubeDifferentialIntegrationTest {
                 @Override
                 public boolean storeBucket(String key, ResultFrame frame, Duration ttl, String generation,
                         CubePopulation population,
-                        CubeInterval interval, List<String> grain, String averageAlias) {
+                        CubeInterval interval, List<String> grain, String averageAlias, String certificate) {
                     throw new AssertionError("The query route must not publish buckets");
                 }
             };
             var catalog = new TableCatalog().register(RegisteredTable.of(SOURCE, path, Map.of("ts", "ts"), "ts"));
-            var exact = new ExactCubeExecution(
-                    new ExactCubeSqlAdapter(Set.of(path), "ts"),
-                    gatedStore, tracked, SCOPE, Clock.systemUTC(), DAY,
+            var sqlAdapter = new ExactCubeSqlAdapter(Set.of(path), "ts");
+            var exact = new ExactCubeExecution(sqlAdapter, gatedStore, tracked,
+                    new BucketSourceResolver(sqlAdapter, tracked, SCOPE, "ts"),
+                    Clock.systemUTC(), DAY,
                     CacheExecutionConfiguration.defaults().mergeWorkerCount(), workers);
             var entry = new ExecuteLogicalQueryService(
                     new LogicalToPhysicalSqlTranslator(300, catalog), new CalciteCanonicalObjectFactory(),
@@ -662,7 +664,7 @@ class ExactCubeDifferentialIntegrationTest {
                 var report = warmer.warmSinglePattern(hash, canonical, 0, DAY - 1, false);
                 assertThat(report.bucketsWarmed()).isZero();
                 assertThat(report.bucketsSkipped()).isEqualTo(1);
-                String key = com.cascada.cache.domain.key.CacheKeyFactory.buildBucketKey(hash, 0, DAY);
+                String key = certifiedKeys(hash, 0, 1, DAY, SCOPE).getFirst();
                 assertThat(factory.cacheBackendForShutdown().existsForKeys(List.of(key))).containsExactly(false);
                 var expected = oracle.execute(physical(query));
                 assertThat(expected.rowCount()).isEqualTo(2);
@@ -749,41 +751,37 @@ class ExactCubeDifferentialIntegrationTest {
         }
     }
 
-    @Test void keepsSelectedBucketsAndRunsOnlyTheOrdinaryResidualWhenDeltaAdvances() {
+    @Test void discardsACompositionWhenACommitChangesItsCoveredPopulation() {
         String original = path;
         path = scratch.resolve("bucket-race").toUri().toString();
-        spark.sql(fixtureSql).write().format("delta").save(path);
+        spark.sql(fixtureSql).write().format("delta").partitionBy("device").save(path);
         String query = aggregate("AVG", "region", 0, HIGH, "") + " ORDER BY region NULLS FIRST";
         try (var factory = factory(SCOPE, true)) {
             warm(factory, aggregate("AVG", "region, device", 0, 6, ""), 0, 6);
             long checksBefore = tracked.sourceChecks.sum();
             tracked.beforeExecute.set(() -> spark.newSession().sql("INSERT INTO delta.`" + path
-                    + "` VALUES (518400L, 'added-in-gap', 'writer', 700),"
-                    + " (0L, 'added-in-cached-range', 'writer', 900)").collectAsList());
+                    + "` VALUES (518400L, 'added-in-gap', 'gap-writer', 700),"
+                    + " (0L, 'added-in-cached-range', 'history-writer', 900)").collectAsList());
             tracked.calls.clear();
 
-            var result = factory.executeLogicalQueryUseCase().query(query);
+            var entry = factory.executeLogicalQueryUseCase();
+            var result = entry.query(query);
             var trace = result.exactCubeTrace();
-            assertThat(trace.route()).isEqualTo("exact-cube");
-
+            check(query, true, result, "latest-spark");
+            assertThat(trace.reason()).startsWith("recovery:");
             assertThat(trace.fragments()).hasSize(6);
             assertThat(trace.residualSql()).singleElement().asString()
                     .contains("SUM(`amount`)", "COUNT(`amount`)", "`ts` >= 518400");
-            assertThat(tracked.calls).containsExactlyElementsOf(trace.residualSql());
+            assertThat(tracked.calls).containsExactly(trace.residualSql().getFirst(), translated(query));
             assertThat(tracked.sourceChecks.sum()).isEqualTo(checksBefore + 1);
+            assertThat(result.frame().rows())
+                    .anySatisfy(row -> assertThat(row).containsEntry("region", "added-in-cached-range"));
 
-            // Compare with a Spark oracle for the chosen bucket state and the latest gap rows.
-            String composedPopulation = "SELECT region, AVG(amount) AS value FROM " + SOURCE
-                    + " WHERE ts >= 0 AND ts < 777600 AND NOT (region <=> 'added-in-cached-range')"
-                    + " GROUP BY region ORDER BY region NULLS FIRST";
-            assertSameFrame(oracle.execute(physical(composedPopulation)), result.frame(), true, query);
-            assertThat(result.frame().rows()).anySatisfy(row -> assertThat(row).containsEntry("region", "added-in-gap"));
             tracked.calls.clear();
-            var later = factory.executeLogicalQueryUseCase().query(query);
-            assertThat(later.exactCubeTrace().route()).isEqualTo("exact-cube");
-            assertThat(later.exactCubeTrace().fragments()).isEqualTo(trace.fragments());
+            var later = entry.query(query);
+            check(query, true, later, "exact-cube");
+            assertThat(later.exactCubeTrace().fragments()).hasSize(5);
             assertThat(tracked.calls).containsExactlyElementsOf(later.exactCubeTrace().residualSql());
-            assertSameFrame(result.frame(), later.frame(), true, query);
         } finally {
             path = original;
         }
@@ -807,14 +805,15 @@ class ExactCubeDifferentialIntegrationTest {
                 ApplicationSettings.defaults(), true, SCOPE)) {
             var canonical = canonicalize(producer);
             var hash = new com.cascada.cache.application.service.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
-            var key = com.cascada.cache.domain.key.CacheKeyFactory.buildBucketKey(hash, 0, hour);
-            var liveKey = com.cascada.cache.domain.key.CacheKeyFactory.buildBucketKey(hash, hour, hour);
+
             var warmer = factory.warmCacheUseCase();
             warmer.recordQuery(hash, canonical);
             long checksBefore = tracked.sourceChecks.sum();
             tracked.beforeExecute.set(() -> appendLiveHourRows(hour + 180));
             assertThat(warmer.warmLookbackWindow(hour + 180, Duration.ofHours(1)).bucketsWarmed()).isEqualTo(1);
             assertThat(tracked.sourceChecks.sum()).isEqualTo(checksBefore + 1);
+            var key = certifiedKeys(hash, 0, 1, hour, SCOPE).getFirst();
+            var liveKey = certifiedKeys(hash, 1, 2, hour, SCOPE).getFirst();
             assertThat(factory.cacheBackendForShutdown().existsForKeys(List.of(key, liveKey))).containsExactly(true, false);
 
             var entry = factory.executeLogicalQueryUseCase();
@@ -831,9 +830,9 @@ class ExactCubeDifferentialIntegrationTest {
             warmer.recordQuery(hash, canonical);
             tracked.calls.clear();
             var repeat = warmer.warmLookbackWindow(hour + 540, Duration.ofHours(1));
-            assertThat(repeat.bucketsWarmed()).isZero();
+            assertThat(repeat.bucketsWarmed()).isEqualTo(1);
             assertThat(repeat.bucketsSkipped()).isEqualTo(1);
-            assertThat(tracked.calls).isEmpty();
+            assertThat(tracked.calls).hasSize(1);
         } finally {
             path = original;
         }
@@ -1018,6 +1017,148 @@ class ExactCubeDifferentialIntegrationTest {
         System.out.println("EXACT_CUBE_ERROR_PARITY cases=" + statements.size());
     }
 
+    @Test void mixedCaseCteShadowingAgreesWithSpark() {
+        String query = """
+                WITH x AS (SELECT * FROM fact_data WHERE device = 'x'),
+                     picked AS (
+                         WITH X AS (SELECT * FROM fact_data WHERE device = 'y')
+                         SELECT region, AVG(amount) AS value FROM x
+                         WHERE ts >= 0 AND ts < 86400 GROUP BY region
+                     )
+                SELECT region, value FROM picked ORDER BY region NULLS FIRST
+                """;
+        try (var factory = factory(SCOPE, true)) {
+            warm(factory, aggregate("AVG", "region, device", 0, 1, ""), 0, 1);
+            check(query, true, factory.executeLogicalQueryUseCase().query(query), "existing");
+        }
+    }
+
+    @Test void qualifiedLogicalMappingSurvivesAliasCaseDifferences() {
+        String original = path;
+        path = scratch.resolve("mixed-case-qualifier").toUri().toString();
+        try {
+            spark.sql("SELECT 0L AS ts, 13 AS amount, 41 AS amount_new").write().format("delta").save(path);
+            var catalog = new TableCatalog().register(RegisteredTable.of(SOURCE, path,
+                    Map.of("ts", "ts", "amount", "amount_new"), "ts"));
+            var translator = new LogicalToPhysicalSqlTranslator(300, catalog);
+            String query = "SELECT SUM(F.amount) AS total FROM fact_data AS f WHERE f.ts >= 0 AND f.ts < 86400";
+            assertThat(oracle.execute(translator.translateToPhysicalSql(query)).valueAt(0, 0)).isEqualTo(41L);
+        } finally {
+            path = original;
+        }
+    }
+
+    @Test void nonIntegralTimeUsesOriginalPredicateEvenWithAnOldOrdinaryBucket() {
+        String original = path;
+        path = scratch.resolve("fractional-time").toUri().toString();
+        try {
+            spark.sql("""
+                    SELECT CAST(ts AS DECIMAL(12,2)) AS ts, region, device, amount
+                    FROM VALUES (0.00, 'ordinary', 'x', 10), (86399.50, 'fractional-tail', 'x', 70)
+                    AS v(ts, region, device, amount)
+                    """).write().format("delta").save(path);
+            String query = aggregate("AVG", "region", 0, 1, "");
+            try (var old = factory(SCOPE, false); var enabled = factory(SCOPE, true)) {
+                var canonical = canonicalize(query);
+                var hash = new com.cascada.cache.application.service.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
+                String oldKey = com.cascada.cache.domain.key.CacheKeyFactory.buildBucketKey(hash, 0, DAY);
+                old.cacheBackendForShutdown().store(oldKey,
+                        ResultFrame.builder().column("region", ColumnType.STRING).row("old").build(), Duration.ofHours(1));
+                var result = enabled.executeLogicalQueryUseCase().query(query);
+                check(query, false, result, "latest-spark");
+                assertThat(result.frame().rows()).anySatisfy(row -> assertThat(row).containsEntry("region", "fractional-tail"));
+                var legacy = old.executeLogicalQueryUseCase().query(query);
+                check(query, false, legacy, null);
+                assertThat(legacy.servedThroughCache()).isFalse();
+            }
+        } finally {
+            path = original;
+        }
+    }
+
+    @Test void sameQueryRequiresMatchingScopeAndSourceSchema() {
+        String original = path;
+        path = scratch.resolve("overwritten-schema").toUri().toString();
+        try {
+            spark.sql("SELECT 0L AS ts, 'before' AS region, 'x' AS device, 10 AS amount")
+                    .write().format("delta").save(path);
+            String query = aggregate("AVG", "region", 0, 1, "");
+            try (var producer = factory(SCOPE, true); var otherScope = factory("other-scope", true)) {
+                warm(producer, query, 0, 1);
+                check(query, false, producer.executeLogicalQueryUseCase().query(query), "same-query-cache");
+                var isolated = otherScope.executeLogicalQueryUseCase().query(query);
+                check(query, false, isolated, "existing");
+                assertThat(isolated.servedThroughCache()).isFalse();
+                spark.sql("SELECT 0L AS ts, 'after' AS region, 'x' AS device, 41D AS amount")
+                        .write().format("delta").mode("overwrite").option("overwriteSchema", "true").save(path);
+                var overwritten = producer.executeLogicalQueryUseCase().query(query);
+                check(query, false, overwritten, "latest-spark");
+                assertThat(overwritten.frame().valueAt(0, 0)).isEqualTo("after");
+            }
+        } finally {
+            path = original;
+        }
+    }
+
+    @Test void reversedTimeBoundCannotReuseARangeThatIncludesExcludedRows() {
+        String predicate = " AND 0 < ts";
+        String consumer = aggregate("AVG", "region", 0, 4, predicate);
+        try (var factory = factory(SCOPE, true)) {
+            warm(factory, aggregate("AVG", "region, device", 0, 4, predicate), 0, 3);
+            var result = factory.executeLogicalQueryUseCase().query(consumer);
+            check(consumer, false, result, "exact-cube");
+            assertThat(result.exactCubeTrace().fragments()).extracting(ExactCubeFragment::interval)
+                    .containsExactly(new CubeInterval(DAY, 2 * DAY), new CubeInterval(2 * DAY, 3 * DAY));
+            assertThat(result.frame().rows()).noneSatisfy(row -> assertThat(row).containsEntry("region", "local-winner"));
+        }
+    }
+
+    @Test void aTimestampMoveAndDeleteRetireTheOldClosedBucketPopulation() {
+        String original = path;
+        path = scratch.resolve("closed-correction").toUri().toString();
+        try {
+            spark.sql("""
+                    SELECT * FROM VALUES (0L, 'original', 'x', 10), (86400L, 'keep', 'y', 19)
+                    AS v(ts, region, device, amount)
+                    """).write().format("delta").partitionBy("device").save(path);
+            String producer = aggregate("AVG", "region, device", 0, 2, "");
+            String consumer = aggregate("AVG", "region", 0, 2, "");
+            try (var factory = factory(SCOPE, true)) {
+                var entry = factory.executeLogicalQueryUseCase();
+                var originalBuckets = warm(factory, producer, 0, 2);
+                check(consumer, false, entry.query(consumer), "exact-cube");
+
+                spark.newSession().sql("UPDATE delta.`" + path
+                        + "` SET ts = 86400, region = 'moved' WHERE region = 'original'").collectAsList();
+                var moved = entry.query(consumer);
+                check(consumer, false, moved, "existing");
+                assertThat(moved.servedThroughCache()).isFalse();
+                assertThat(moved.frame().rows()).anySatisfy(row -> assertThat(row).containsEntry("region", "moved"));
+
+                var movedBuckets = warm(factory, producer, 0, 2);
+                spark.newSession().sql("DELETE FROM delta.`" + path + "` WHERE region = 'moved'").collectAsList();
+                var deleted = entry.query(consumer);
+                check(consumer, false, deleted, "exact-cube");
+                assertThat(deleted.frame().rows()).noneSatisfy(row -> assertThat(row).containsEntry("region", "moved"));
+                assertThat(deleted.exactCubeTrace().fragments()).extracting(ExactCubeFragment::bucketKey)
+                        .containsExactlyInAnyOrder(movedBuckets.getFirst(), originalBuckets.getLast())
+                        .doesNotContain(movedBuckets.getLast());
+            }
+        } finally {
+            path = original;
+        }
+    }
+
+    @Test void literalOverAnInnerScalarAggregatePreservesItsSingleRow() {
+        String sql = "SELECT 7 AS marker FROM (SELECT COUNT(*) AS n FROM " + SOURCE
+                + " WHERE ts >= 0 AND ts < 86400) counts";
+        try (var factory = factory(SCOPE, false)) {
+            var answer = factory.executeLogicalQueryUseCase().query(sql);
+            check(sql, false, answer, null);
+            assertThat(answer.frame().rowCount()).isEqualTo(1);
+        }
+    }
+
     private static String sparkCondition(Runnable call) {
         try {
             call.run();
@@ -1045,8 +1186,17 @@ class ExactCubeDifferentialIntegrationTest {
         var warmer = (com.cascada.cache.application.service.WarmingOrchestrator) factory.warmCacheUseCase();
         assertThat(warmer.warmSinglePattern(hash, canonical, low * DAY, high * DAY - 1, false).bucketsWarmed())
                 .isEqualTo((int) (high - low));
-        return java.util.stream.LongStream.range(low, high).mapToObj(day ->
-                com.cascada.cache.domain.key.CacheKeyFactory.buildBucketKey(hash, day * DAY, DAY)).toList();
+        return certifiedKeys(hash, low, high, DAY, SCOPE);
+    }
+
+    private List<String> certifiedKeys(com.cascada.identity.domain.model.QueryHash hash, long low, long high,
+                                       long width, String scope) {
+        var source = tracked.spark.currentSource(path, scope).orElseThrow();
+        var intervals = java.util.stream.LongStream.range(low, high)
+                .mapToObj(day -> new CubeInterval(day * width, (day + 1) * width)).toList();
+        var certificates = tracked.certifyBuckets(source, "ts", intervals);
+        return intervals.stream().map(interval -> com.cascada.cache.domain.key.CacheKeyFactory.buildCertifiedBucketKey(
+                hash, interval.start(), width, certificates.get(interval))).toList();
     }
 
     private CascadaEngineFactory factory(String scope, boolean enabled) {
@@ -1133,6 +1283,17 @@ class ExactCubeDifferentialIntegrationTest {
             Runnable hook = afterSourceObservation.getAndSet(null);
             if (hook != null) hook.run();
             return source;
+        }
+
+        @Override public Map<CubeInterval, String> certifyBuckets(ExactCubeSource source, String timeColumn,
+                                                                  List<CubeInterval> intervals) {
+            return spark.certifyBuckets(source, timeColumn, intervals);
+        }
+
+        @Override public Optional<ResultFrame> executeBucket(String sql, BucketSourceBinding source,
+                                                              CubeInterval interval, String certificate) {
+            trackExecution(sql);
+            return spark.executeBucket(sql, source, interval, certificate);
         }
 
         @Override public ResultFrame executeWithAggregate(String sql, String relation,

@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.apache.calcite.sql.SqlCall;
@@ -44,7 +45,9 @@ final class ExactCubeRelations {
                         var item = (SqlWithItem) node;
                         require(!item.recursive.booleanValue());
                         definitionScopes.put(item, Map.copyOf(local));
-                        local.put(item.name.getSimple(), item);
+                        // Shadowing can resolve differently under Spark's CTE precedence modes.
+                        // Leave that binding to Spark when two scopes can name the same relation.
+                        require(local.put(key(item.name.getSimple()), item) == null);
                     }
                     scope = local;
                     with.body.accept(this);
@@ -68,8 +71,9 @@ final class ExactCubeRelations {
                     followReferences(join.getLeft());
                     followReferences(join.getRight());
                 } else if (SqlTrees.stripAlias(node) instanceof SqlIdentifier id && id.isSimple()) {
-                    SqlWithItem cte = scope.get(id.getSimple());
+                    SqlWithItem cte = scope.get(key(id.getSimple()));
                     if (cte != null) {
+                        require(cte.name.getSimple().equals(id.getSimple()));
                         var previous = scope;
                         scope = definitionScopes.get(cte);
                         cte.query.accept(this);
@@ -98,8 +102,9 @@ final class ExactCubeRelations {
                     return table.names.getLast();
                 }
                 require(table.isSimple());
-                var cte = scopes.getOrDefault(select, Map.of()).get(table.getSimple());
+                var cte = scopes.getOrDefault(select, Map.of()).get(key(table.getSimple()));
                 require(cte != null);
+                require(cte.name.getSimple().equals(table.getSimple()));
                 require(cte.columnList == null);
                 input = cte.query;
             }
@@ -183,5 +188,9 @@ final class ExactCubeRelations {
 
     private static void require(boolean condition) {
         if (!condition) throw new IllegalArgumentException("unbound query graph");
+    }
+
+    private static String key(String name) {
+        return name.toLowerCase(Locale.ROOT);
     }
 }

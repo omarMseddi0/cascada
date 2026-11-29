@@ -5,6 +5,7 @@ import com.cascada.cache.application.port.in.WarmCacheUseCase;
 import com.cascada.cache.application.port.out.QueryExecutorPort;
 import com.cascada.cache.application.model.query.QueryResult;
 import com.cascada.cache.application.model.query.ExactCubeTrace;
+import com.cascada.cache.application.model.query.BucketSourceBinding;
 import com.cascada.cache.application.service.hashing.QueryHashGenerator;
 import com.cascada.cache.application.service.safety.SafetyRuleRegistry;
 import com.cascada.cache.domain.model.query.CanonicalQueryObject;
@@ -59,28 +60,55 @@ public final class ExecuteCachedQueryService implements ExecuteCachedQueryUseCas
             if (safetyRuleRegistry.permitsWarming(bypassReasons, cacheConfiguration)) {
                 recordForWarming(canonicalObject);
             }
-            return new QueryResult(sparkExecutor.execute(canonicalObject.physicalSql()), false);
+            return new QueryResult(sparkExecutor.execute(canonicalObject.originalPhysicalSql()), false);
         }
         QueryHash queryHash = recordForWarming(canonicalObject);
-        return new QueryResult(cacheExecutionEngine.execute(canonicalObject, queryHash), true);
+        return cacheExecutionEngine.executeResult(canonicalObject, queryHash, null);
+    }
+
+    @Override
+    public QueryResult executeCertified(CanonicalQueryObject query, BucketSourceBinding source) {
+        if (!permitsBucketReads(query)) {
+            return new QueryResult(sparkExecutor.execute(query.originalPhysicalSql()), false);
+        }
+        return cacheExecutionEngine.executeResult(query, queryHash(query), source);
     }
 
     @Override
     public Optional<QueryResult> tryReadComplete(CanonicalQueryObject canonicalObject) {
-        if (!safetyRuleRegistry.findAllBypassReasons(canonicalObject, cacheConfiguration).isEmpty()) {
+        var answer = tryReadComplete(canonicalObject, null);
+        if (answer.isPresent()) observeDemand(canonicalObject);
+        return answer;
+    }
+
+    @Override
+    public Optional<QueryResult> tryReadComplete(CanonicalQueryObject canonicalObject, BucketSourceBinding source) {
+        if (!permitsBucketReads(canonicalObject)) {
             return Optional.empty();
         }
-        QueryHash queryHash = queryHashGenerator.generateQueryHash(canonicalObject, cacheConfiguration.fixedStepSeconds());
-        return cacheExecutionEngine.tryReadComplete(canonicalObject, queryHash).map(frame -> {
-            recordForWarming(queryHash, canonicalObject);
-            return new QueryResult(frame, true,
-                    new ExactCubeTrace("same-query-cache", "complete-bucket-coverage", List.of(), List.of(), null, 0));
-        });
+        QueryHash queryHash = queryHash(canonicalObject);
+        return cacheExecutionEngine.tryReadComplete(canonicalObject, queryHash, source).map(frame ->
+            new QueryResult(frame, true,
+                    new ExactCubeTrace("same-query-cache", "complete-bucket-coverage", List.of(), List.of(), null, 0)));
+    }
+
+    @Override
+    public void observeDemand(CanonicalQueryObject query) {
+        if (safetyRuleRegistry.permitsWarming(safetyRuleRegistry.findAllBypassReasons(query, cacheConfiguration),
+                cacheConfiguration)) recordForWarming(query);
+    }
+
+    @Override
+    public boolean permitsBucketReads(CanonicalQueryObject query) {
+        return safetyRuleRegistry.findAllBypassReasons(query, cacheConfiguration).isEmpty();
+    }
+
+    private QueryHash queryHash(CanonicalQueryObject canonicalObject) {
+        return queryHashGenerator.generateQueryHash(canonicalObject, cacheConfiguration.fixedStepSeconds());
     }
 
     private QueryHash recordForWarming(CanonicalQueryObject canonicalObject) {
-        QueryHash queryHash =
-                queryHashGenerator.generateQueryHash(canonicalObject, cacheConfiguration.fixedStepSeconds());
+        QueryHash queryHash = queryHash(canonicalObject);
         recordForWarming(queryHash, canonicalObject);
         return queryHash;
     }

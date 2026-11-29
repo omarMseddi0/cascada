@@ -1,6 +1,7 @@
 package com.cascada.cache.application.port.in;
 
 import com.cascada.cache.application.model.query.QueryResult;
+import com.cascada.cache.application.model.query.BucketSourceBinding;
 import com.cascada.cache.domain.model.query.CanonicalQueryObject;
 import java.util.Optional;
 
@@ -31,5 +32,17 @@ public interface ExecuteCachedQueryUseCase {
     default Optional<QueryResult> tryReadComplete(CanonicalQueryObject canonicalObject) {
         return Optional.empty();
     }
+
+    default Optional<QueryResult> tryReadComplete(CanonicalQueryObject query, BucketSourceBinding source) {
+        return Optional.empty();
+    }
+
+    default QueryResult executeCertified(CanonicalQueryObject query, BucketSourceBinding source) {
+        throw new UnsupportedOperationException("certified cache reads are not implemented");
+    }
+
+    default void observeDemand(CanonicalQueryObject query) {}
+
+    default boolean permitsBucketReads(CanonicalQueryObject query) { return false; }
 
 }

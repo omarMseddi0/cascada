@@ -32,6 +32,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
+import java.util.function.BooleanSupplier;
 
 /**
  * Answers queries using verified cube results, cached buckets, and Spark for missing ranges.
@@ -190,13 +191,19 @@ public final class CacheExecutionEngine {
 
     public QueryResult executeResult(CanonicalQueryObject canonicalObject, QueryHash queryHash,
                                      BucketSourceBinding source) {
+        return executeResult(canonicalObject, queryHash, source, () -> true);
+    }
+
+    QueryResult executeResult(CanonicalQueryObject canonicalObject, QueryHash queryHash,
+                              BucketSourceBinding source, BooleanSupplier permitsReuse) {
         requireActive();
         String revision = source == null ? readCubeRevision(canonicalObject) : null;
         QueryShape queryShape = revision == null ? null : CubeShapeCatalog.shapeOf(canonicalObject);
         if (revision != null) {
             Optional<ResultFrame> cubeAnswer = findCurrentCubeAnswer(canonicalObject, queryShape, revision);
             if (cubeAnswer.isPresent()) {
-                return new QueryResult(cubeAnswer.get(), true);
+                return permitsReuse.getAsBoolean() ? new QueryResult(cubeAnswer.get(), true)
+                        : executeAuthoritatively(canonicalObject, null, null);
             }
         }
 
@@ -247,6 +254,7 @@ public final class CacheExecutionEngine {
         if (cachedKeys.isEmpty()) {
             return executeAuthoritatively(canonicalObject, queryShape, revision);
         }
+        if (!permitsReuse.getAsBoolean()) return executeAuthoritatively(canonicalObject, null, null);
 
         GapPlan gapPlan = new GapPlan(buckets.head(), missingBucketStarts, buckets.tail());
         IncrementalFrameMerge merge = frameMergeService.incremental(canonicalObject);

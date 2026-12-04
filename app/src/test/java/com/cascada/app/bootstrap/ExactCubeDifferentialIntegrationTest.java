@@ -322,8 +322,10 @@ class ExactCubeDifferentialIntegrationTest {
             var normal = factory(SCOPE, false);
             try (normal) {
                 tracked.calls.clear();
+                long beforeColdRead = tracked.sourceChecks.sum();
                 check(producer, false, normal.executeLogicalQueryUseCase().query(producer), null);
                 assertThat(tracked.calls).containsExactly(translated(producer));
+                assertThat(tracked.sourceChecks.sum()).isEqualTo(beforeColdRead);
             }
         }
     }
@@ -1067,7 +1069,9 @@ class ExactCubeDifferentialIntegrationTest {
                 var result = enabled.executeLogicalQueryUseCase().query(query);
                 check(query, false, result, "latest-spark");
                 assertThat(result.frame().rows()).anySatisfy(row -> assertThat(row).containsEntry("region", "fractional-tail"));
+                long beforeBucketCheck = tracked.sourceChecks.sum();
                 var legacy = old.executeLogicalQueryUseCase().query(query);
+                assertThat(tracked.sourceChecks.sum()).isEqualTo(beforeBucketCheck + 1);
                 check(query, false, legacy, null);
                 assertThat(legacy.servedThroughCache()).isFalse();
             }

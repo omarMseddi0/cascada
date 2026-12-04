@@ -24,6 +24,11 @@ import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.async.RedisAsyncCommands;
 import io.lettuce.core.api.sync.RedisCommands;
 import io.lettuce.core.codec.ByteArrayCodec;
+import io.lettuce.core.output.ValueListOutput;
+import io.lettuce.core.protocol.AsyncCommand;
+import io.lettuce.core.protocol.Command;
+import io.lettuce.core.protocol.CommandArgs;
+import io.lettuce.core.protocol.CommandType;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -311,7 +316,8 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
     }
 
     public ExactCubeStorePort exactCubeStore() {
-        return new ValkeyExactCubeStore(this, connection.sync(), serializer, WARMING_GENERATION_KEY, REVISION_KEY);
+        return new ValkeyExactCubeStore(this, connection.sync(), connection.async(), serializer,
+                WARMING_GENERATION_KEY, REVISION_KEY);
     }
 
     @Override public Optional<Duration> remainingTimeToLive(List<String> keys) {
@@ -481,6 +487,35 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
     private <T> T await(RedisFuture<T> future)
             throws InterruptedException, ExecutionException, TimeoutException {
         return future.get(commandTimeout.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    List<List<byte[]>> readCubeManifests(List<byte[]> keys, byte[] indexField, byte[] descriptorField) {
+        if (keys.isEmpty()) return List.of();
+        var codec = ByteArrayCodec.INSTANCE;
+        var commands = new ArrayList<AsyncCommand<byte[], byte[], List<byte[]>>>(keys.size());
+        for (byte[] key : keys) {
+            QueryCancellation.requireCurrentActive();
+            var args = new CommandArgs<>(codec).addKey(key).addKey(indexField).addKey(descriptorField);
+            commands.add(new AsyncCommand<>(new Command<>(CommandType.HMGET,
+                    new ValueListOutput<>(codec), args)));
+        }
+        connection.dispatch(commands);
+        return awaitReplies("cube manifest HMGET", commands);
+    }
+
+    <T> List<T> awaitReplies(String command, List<? extends RedisFuture<T>> futures) {
+        if (futures.isEmpty()) return List.of();
+        Runnable cancel = () -> cancelAll(futures);
+        try (var registration = QueryExecutionScope.current().map(scope -> scope.onCancel(cancel)).orElse(null)) {
+            return awaiting(command, cancel, () -> {
+                var replies = new ArrayList<T>(futures.size());
+                for (var future : futures) {
+                    QueryCancellation.requireCurrentActive();
+                    replies.add(await(future));
+                }
+                return replies;
+            });
+        }
     }
 
     /**

@@ -14,6 +14,7 @@ import com.cascada.cache.domain.model.safety.CacheConfiguration;
 import com.cascada.identity.domain.model.QueryHash;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.logging.Logger;
 
 /**
@@ -55,6 +56,11 @@ public final class ExecuteCachedQueryService implements ExecuteCachedQueryUseCas
 
     @Override
     public QueryResult execute(CanonicalQueryObject canonicalObject) {
+        return executeWithReuseCheck(canonicalObject, () -> true);
+    }
+
+    @Override
+    public QueryResult executeWithReuseCheck(CanonicalQueryObject canonicalObject, BooleanSupplier permitsReuse) {
         List<BypassReason> bypassReasons = safetyRuleRegistry.findAllBypassReasons(canonicalObject, cacheConfiguration);
         if (!bypassReasons.isEmpty()) {
             if (safetyRuleRegistry.permitsWarming(bypassReasons, cacheConfiguration)) {
@@ -63,7 +69,7 @@ public final class ExecuteCachedQueryService implements ExecuteCachedQueryUseCas
             return new QueryResult(sparkExecutor.execute(canonicalObject.originalPhysicalSql()), false);
         }
         QueryHash queryHash = recordForWarming(canonicalObject);
-        return cacheExecutionEngine.executeResult(canonicalObject, queryHash, null);
+        return cacheExecutionEngine.executeResult(canonicalObject, queryHash, null, permitsReuse);
     }
 
     @Override

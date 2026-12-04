@@ -9,7 +9,10 @@ import com.cascada.cache.domain.model.cube.ExactCubeFragment;
 import com.cascada.cache.domain.model.cube.CubePopulation;
 import com.cascada.cache.domain.model.cube.CubeInterval;
 import com.cascada.cache.domain.model.cube.CubeMeasure;
+import io.lettuce.core.Range;
+import io.lettuce.core.RedisFuture;
 import io.lettuce.core.ScriptOutputType;
+import io.lettuce.core.api.async.RedisAsyncCommands;
 import io.lettuce.core.api.sync.RedisCommands;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +20,8 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
@@ -33,6 +38,8 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
     static final String PREFIX = "QC:V4:exact:v2:";
     static final String LEGACY_PREFIX = "QC:V4:exact:v1:";
     private static final String MANIFEST = PREFIX + "manifest:";
+    private static final byte[] MANIFEST_INDEX = bytes("index");
+    private static final byte[] MANIFEST_DESCRIPTOR = bytes("descriptor");
     private static final String POSTINGS = ":bucket-postings:";
     private static final String PUBLISH = """
             if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end
@@ -62,45 +69,6 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
             redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
             redis.call('SET', KEYS[3], ARGV[6])
             return 1
-            """;
-    private static final String CANDIDATES = """
-            local result = {}
-            local seen = {}
-            local width = tonumber(ARGV[1])
-            for range = 4, #ARGV, 2 do
-                local low, high = ARGV[range], ARGV[range + 1]
-                for first = 1, #KEYS, width do
-                    local last = first + width - 1
-                    local selected = first
-                    local smallest = redis.call('ZCOUNT', KEYS[first], low, high)
-                    for i = first + 1, last do
-                        if smallest == 0 then break end
-                        local size = redis.call('ZCOUNT', KEYS[i], low, high)
-                        if size < smallest then selected = i; smallest = size end
-                    end
-                    if smallest > 0 then
-                        local window = redis.call('ZRANGEBYSCORE', KEYS[selected], low, high)
-                        for _, bucket in ipairs(window) do
-                            local matches = true
-                            for i = first, last do
-                                if i ~= selected and not redis.call('ZSCORE', KEYS[i], bucket) then
-                                    matches = false
-                                    break
-                                end
-                            end
-                            if matches and not seen[bucket] then
-                                seen[bucket] = true
-                                local manifest = ARGV[2] .. bucket
-                                if redis.call('HGET', manifest, 'index') == ARGV[3] then
-                                    local descriptor = redis.call('HGET', manifest, 'descriptor')
-                                    if descriptor then result[#result + 1] = descriptor end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-            return result
             """;
     private static final String RETIRE_MANIFEST = """
             local function retire(bucket, manifest)
@@ -139,14 +107,17 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
             """;
     private final ValkeyCacheBackendAdapter backend;
     private final RedisCommands<byte[], byte[]> commands;
+    private final RedisAsyncCommands<byte[], byte[]> reads;
     private final CacheValueSerializerPort serializer;
     private final byte[] fenceKey;
     private final byte[] revisionKey;
 
     ValkeyExactCubeStore(ValkeyCacheBackendAdapter backend, RedisCommands<byte[], byte[]> commands,
-                         CacheValueSerializerPort serializer, String fenceKey, String revisionKey) {
+                         RedisAsyncCommands<byte[], byte[]> reads, CacheValueSerializerPort serializer,
+                         String fenceKey, String revisionKey) {
         this.backend = backend;
         this.commands = commands;
+        this.reads = reads;
         this.serializer = serializer;
         this.fenceKey = bytes(fenceKey);
         this.revisionKey = bytes(revisionKey);
@@ -164,34 +135,76 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
         QueryCancellation.requireCurrentActive();
         if (intervals.isEmpty() || measures.isEmpty()) return List.of();
         String index = index(population);
+        byte[] expectedIndex = bytes(index);
         var rangesByStart = new TreeMap<Long, CubeInterval>();
-        var args = new ArrayList<byte[]>();
-        args.add(bytes(Integer.toString(Math.max(1, grain.size()))));
-        args.add(bytes(MANIFEST));
-        args.add(bytes(index));
-        for (var interval : intervals) {
-            rangesByStart.put(interval.start(), interval);
-            // Scores are doubles. Widen by the rounding unit and check exact endpoints below.
-            double start = interval.start(), end = interval.end();
-            args.add(bytes(Double.toString(start - Math.max(1, Math.ulp(start)))));
-            args.add(bytes(Double.toString(end + Math.max(1, Math.ulp(end)))));
-        }
-        var keys = new ArrayList<byte[]>();
-        for (CubeMeasure measure : CubeMeasure.values()) {
-            if (!measures.contains(measure)) continue;
-            if (grain.isEmpty()) keys.add(posting(index, measure, ""));
-            else grain.forEach(column -> keys.add(posting(index, measure, column)));
-        }
-        List<byte[]> descriptors = commands.eval(CANDIDATES, ScriptOutputType.MULTI,
-                keys.toArray(byte[][]::new), args.toArray(byte[][]::new));
-        var manifests = new LinkedHashSet<ExactCubeFragment>();
-        for (byte[] descriptor : descriptors) {
-            var fragment = parseManifest(population, descriptor);
-            if (fragment == null || !fragment.grain().containsAll(grain)) continue;
+        intervals.forEach(interval -> rangesByStart.put(interval.start(), interval));
+        var scoreRanges = rangesByStart.values().stream().map(ValkeyExactCubeStore::scoreRange).toList();
+        var postings = measures.stream().sorted().map(measure -> grain.isEmpty()
+                ? List.of(posting(index, measure, ""))
+                : grain.stream().map(column -> posting(index, measure, column)).toList()).toList();
+
+        var buckets = candidateBuckets(scoreRanges, postings);
+        var replies = backend.readCubeManifests(buckets.stream().map(ValkeyExactCubeStore::manifestKey).toList(),
+                MANIFEST_INDEX, MANIFEST_DESCRIPTOR);
+        var manifests = new ArrayList<ExactCubeFragment>();
+        var bucket = buckets.iterator();
+        for (var fields : replies) {
+            QueryCancellation.requireCurrentActive();
+            String expectedBucket = bucket.next();
+            if (fields.size() != 2 || fields.get(1) == null || !Arrays.equals(expectedIndex, fields.get(0))) continue;
+            var fragment = parseManifest(population, fields.get(1));
+            // A manifest can be replaced between the posting read and HMGET. Its current
+            // metadata must independently satisfy the requested grain, measures and interval.
+            if (fragment == null || !expectedBucket.equals(fragment.bucketKey()) || !fragment.grain().containsAll(grain)
+                    || Collections.disjoint(fragment.measures(), measures)) continue;
             var range = rangesByStart.floorEntry(fragment.interval().start());
             if (range != null && range.getValue().contains(fragment.interval())) manifests.add(fragment);
         }
         return List.copyOf(manifests);
+    }
+
+    private Set<String> candidateBuckets(List<Range<Double>> ranges, List<List<byte[]>> postings) {
+        int width = postings.getFirst().size();
+        var counts = new ArrayList<RedisFuture<Long>>();
+        if (width > 1) {
+            for (var range : ranges) {
+                for (var group : postings) {
+                    for (var key : group) counts.add(reads.zcount(key, range));
+                }
+            }
+        }
+        var sizes = backend.awaitReplies("cube posting ZCOUNT", counts);
+        var requests = new ArrayList<RedisFuture<List<byte[]>>>();
+        int offset = 0;
+        for (var range : ranges) {
+            for (var group : postings) {
+                QueryCancellation.requireCurrentActive();
+                if (width == 1) {
+                    requests.add(reads.zrangebyscore(group.getFirst(), range));
+                    continue;
+                }
+                int smallest = 0;
+                for (int column = 1; column < width; column++) {
+                    if (sizes.get(offset + column) < sizes.get(offset + smallest)) smallest = column;
+                }
+                if (sizes.get(offset + smallest) > 0) {
+                    requests.add(reads.zrangebyscore(group.get(smallest), range));
+                }
+                offset += width;
+            }
+        }
+        var buckets = new LinkedHashSet<String>();
+        for (var range : backend.awaitReplies("cube posting ZRANGEBYSCORE", requests)) {
+            for (byte[] key : range) buckets.add(new String(key, StandardCharsets.UTF_8));
+        }
+        return buckets;
+    }
+
+    private static Range<Double> scoreRange(CubeInterval interval) {
+        // Scores are doubles. Widen by the rounding unit and check exact endpoints after discovery.
+        double start = interval.start();
+        double end = interval.end();
+        return Range.create(start - Math.max(1, Math.ulp(start)), end + Math.max(1, Math.ulp(end)));
     }
 
     @Override

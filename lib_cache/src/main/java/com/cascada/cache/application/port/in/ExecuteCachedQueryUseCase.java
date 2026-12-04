@@ -4,6 +4,7 @@ import com.cascada.cache.application.model.query.QueryResult;
 import com.cascada.cache.application.model.query.BucketSourceBinding;
 import com.cascada.cache.domain.model.query.CanonicalQueryObject;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 
 /**
  * <b>Primary (driving) port</b> — "answer this query, using the cache when it is safe to".
@@ -27,6 +28,11 @@ public interface ExecuteCachedQueryUseCase {
      * @return the result frame plus whether it was served through the cache path
      */
     QueryResult execute(CanonicalQueryObject canonicalObject);
+
+    /** Evaluates the source type check only if the ordinary route has state it could reuse. */
+    default QueryResult executeWithReuseCheck(CanonicalQueryObject query, BooleanSupplier permitsReuse) {
+        throw new UnsupportedOperationException("source-checked cache reads are not implemented");
+    }
 
     /** Read a complete same-query bucket hit without executing Spark or planning cross-shape reuse. */
     default Optional<QueryResult> tryReadComplete(CanonicalQueryObject canonicalObject) {

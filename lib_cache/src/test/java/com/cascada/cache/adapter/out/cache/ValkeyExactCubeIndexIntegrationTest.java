@@ -61,7 +61,7 @@ class ValkeyExactCubeIndexIntegrationTest {
         }
     }
 
-    @Test void looksUpDisjointTimeRangesInOneValkeyIndexRequest() {
+    @Test void looksUpDisjointTimeRangesWithNativeValkeyReads() {
         var source = new ExactCubeSource("facts", "table", "schema", "semantics", "policy", Map.of(), true);
         var population = new CubePopulation(source, "ts", "", "amount");
         var backend = valkey.cache(new PortableFrameSerializer());
@@ -78,12 +78,16 @@ class ValkeyExactCubeIndexIntegrationTest {
         var client = RedisClient.create(valkey.uri());
         try (var connection = client.connect()) {
             var commands = connection.sync();
-            long evalBefore = calls(commands.info("commandstats"), "eval");
+            String before = commands.info("commandstats");
             var first = new CubeInterval(0, 86400);
             var last = new CubeInterval(172800, 259200);
             assertThat(store.candidates(population, List.of(first, last), grain, Set.of(CubeMeasure.SUM)))
                     .extracting(ExactCubeFragment::interval).containsExactly(first, last);
-            assertThat(calls(commands.info("commandstats"), "eval")).isEqualTo(evalBefore + 1);
+            String after = commands.info("commandstats");
+            assertThat(calls(after, "eval")).isEqualTo(calls(before, "eval"));
+            assertThat(calls(after, "zcount")).isEqualTo(calls(before, "zcount") + 4);
+            assertThat(calls(after, "zrangebyscore")).isEqualTo(calls(before, "zrangebyscore") + 2);
+            assertThat(calls(after, "hmget")).isGreaterThan(calls(before, "hmget"));
         } finally {
             client.shutdown();
         }

@@ -67,11 +67,8 @@ public final class ExecuteLogicalQueryService implements ExecuteLogicalQueryUseC
     }
 
     private QueryResult executeLegacy(String physicalSql, Optional<CanonicalQueryObject> canonical) {
-        if (bucketSources != null && canonical.filter(executeCachedQuery::permitsBucketReads).isPresent()
-                && bucketSources.hasNonIntegralTime(physicalSql)) {
-            return new QueryResult(executor.execute(physicalSql), false);
-        }
-        return canonical.map(executeCachedQuery::execute)
+        return canonical.map(query -> bucketSources == null ? executeCachedQuery.execute(query)
+                : executeCachedQuery.executeWithReuseCheck(query, () -> !bucketSources.hasNonIntegralTime(physicalSql)))
                 .orElseGet(() -> new QueryResult(executor.execute(physicalSql), false));
     }
 }

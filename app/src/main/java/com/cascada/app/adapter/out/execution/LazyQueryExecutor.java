@@ -1,13 +1,20 @@
 package com.cascada.app.adapter.out.execution;
 
 import com.cascada.cache.application.port.out.QueryExecutorPort;
+import com.cascada.cache.application.port.out.LatestQueryExecutorPort;
+import com.cascada.cache.domain.model.cube.ExactCubeSource;
+import com.cascada.cache.domain.model.cube.CubeInterval;
+import com.cascada.cache.application.model.query.BucketSourceBinding;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import com.cascada.cache.domain.frame.ResultFrame;
 import java.util.Objects;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Supplier;
 
 /** Starts the execution tier only when a query or warming operation needs it. */
-public final class LazyQueryExecutor implements QueryExecutorPort, AutoCloseable {
+public final class LazyQueryExecutor implements LatestQueryExecutorPort, AutoCloseable {
     private final Supplier<? extends QueryExecutorPort> factory;
     private QueryExecutorPort delegate;
     private final java.util.concurrent.locks.ReentrantLock initialization = new java.util.concurrent.locks.ReentrantLock();
@@ -23,6 +30,55 @@ public final class LazyQueryExecutor implements QueryExecutorPort, AutoCloseable
         lifecycle.readLock().lock();
         try {
             return initializedExecutor().execute(physicalSql);
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    @Override
+    public Optional<ExactCubeSource> currentSource(String path, String accessScope) {
+        lifecycle.readLock().lock();
+        try {
+            return initializedExecutor() instanceof LatestQueryExecutorPort latest
+                    ? latest.currentSource(path, accessScope) : Optional.empty();
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    @Override
+    public Map<CubeInterval, String> certifyBuckets(ExactCubeSource source, String timeColumn,
+                                                   List<CubeInterval> intervals) {
+        lifecycle.readLock().lock();
+        try {
+            return initializedExecutor() instanceof LatestQueryExecutorPort latest
+                    ? latest.certifyBuckets(source, timeColumn, intervals) : Map.of();
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    @Override
+    public Optional<ResultFrame> executeBucket(String sql, BucketSourceBinding source, CubeInterval interval,
+                                              String certificate) {
+        lifecycle.readLock().lock();
+        try {
+            return initializedExecutor() instanceof LatestQueryExecutorPort latest
+                    ? latest.executeBucket(sql, source, interval, certificate) : Optional.empty();
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    @Override
+    public ResultFrame executeWithAggregate(String sql, String relation,
+                                            ResultFrame frame, List<String> types) {
+        lifecycle.readLock().lock();
+        try {
+            if (initializedExecutor() instanceof LatestQueryExecutorPort latest) {
+                return latest.executeWithAggregate(sql, relation, frame, types);
+            }
+            throw new IllegalStateException("executor does not support typed aggregate relations");
         } finally {
             lifecycle.readLock().unlock();
         }

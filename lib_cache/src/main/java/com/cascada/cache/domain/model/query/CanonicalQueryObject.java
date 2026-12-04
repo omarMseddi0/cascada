@@ -25,7 +25,8 @@ import java.util.Optional;
 public record CanonicalQueryObject(HashComponents hashComponents, TimeRange timeRange,
                                    PostProcessing postProcessing, QueryMetadata metadata,
                                    String physicalSql, List<String> sourceSignature,
-                                   List<String> projectionSignature, List<String> logicSignature, List<String> outputColumns) {
+                                   List<String> projectionSignature, List<String> logicSignature, List<String> outputColumns,
+                                   String originalPhysicalSql) {
 
     public CanonicalQueryObject {
         outputColumns = List.copyOf(outputColumns);
@@ -35,6 +36,15 @@ public record CanonicalQueryObject(HashComponents hashComponents, TimeRange time
         if (physicalSql == null) {
             physicalSql = "";
         }
+        if (originalPhysicalSql == null) originalPhysicalSql = physicalSql;
+    }
+
+    public CanonicalQueryObject(HashComponents hashComponents, TimeRange timeRange,
+                                PostProcessing postProcessing, QueryMetadata metadata, String physicalSql,
+                                List<String> sourceSignature, List<String> projectionSignature,
+                                List<String> logicSignature, List<String> outputColumns) {
+        this(hashComponents, timeRange, postProcessing, metadata, physicalSql, sourceSignature,
+                projectionSignature, logicSignature, outputColumns, physicalSql);
     }
 
     public CanonicalQueryObject(HashComponents hashComponents, TimeRange timeRange,

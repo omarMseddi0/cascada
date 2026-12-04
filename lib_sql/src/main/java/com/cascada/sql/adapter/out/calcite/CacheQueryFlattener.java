@@ -51,7 +51,8 @@ final class CacheQueryFlattener {
             return sql;
         }
         SqlNodeList output = rewriteProjections(outer, innerProjections);
-        if (output == null) {
+        if (output == null || groups == null && inner.getSelectList().stream().anyMatch(SqlTrees::containsAggregate)
+                && output.stream().noneMatch(SqlTrees::containsAggregate)) {
             return sql;
         }
 

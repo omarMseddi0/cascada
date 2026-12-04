@@ -20,6 +20,9 @@ import com.cascada.cache.application.port.out.CoverageIndexPort;
 import com.cascada.cache.application.port.out.GapQueryRewriterPort;
 import com.cascada.cache.application.port.out.LogicalSqlTranslatorPort;
 import com.cascada.cache.application.port.out.QueryExecutorPort;
+import com.cascada.cache.application.port.out.LatestQueryExecutorPort;
+import com.cascada.cache.application.service.cube.ExactCubeExecution;
+import com.cascada.sql.adapter.out.calcite.ExactCubeSqlAdapter;
 import com.cascada.cache.application.port.out.SqlCanonicalizerPort;
 import com.cascada.cache.application.service.CacheAdministrationService;
 import com.cascada.cache.application.service.CacheExecutionEngine;
@@ -27,6 +30,7 @@ import com.cascada.cache.application.service.ExecuteCachedQueryService;
 import com.cascada.cache.application.service.ExecuteLogicalQueryService;
 import com.cascada.cache.application.service.WarmingOrchestrator;
 import com.cascada.cache.application.service.cube.CubeShapeCatalog;
+import com.cascada.cache.application.service.cube.BucketSourceResolver;
 import com.cascada.cache.application.service.hashing.QueryHashGenerator;
 import com.cascada.cache.application.service.safety.SafetyRuleRegistry;
 import com.cascada.cache.application.service.warming.DataChangeDetector;
@@ -83,6 +87,12 @@ public final class CascadaEngineFactory implements AutoCloseable {
     }
 
     public CascadaEngineFactory(EngineSettings settings, QueryExecutorPort queryExecutor, ApplicationSettings applicationSettings) {
+        this(settings, queryExecutor, applicationSettings, Boolean.parseBoolean(System.getenv("CASCADA_EXACT_CUBE_ENABLED")),
+                System.getenv().getOrDefault("CASCADA_EXACT_CUBE_ACCESS_SCOPE", "registered-source/full-table/v1"));
+    }
+
+    public CascadaEngineFactory(EngineSettings settings, QueryExecutorPort queryExecutor, ApplicationSettings applicationSettings,
+                                boolean exactCubeEnabled, String accessScope) {
         this.applicationSettings = Objects.requireNonNull(applicationSettings);
         this.settings = Objects.requireNonNull(settings, "settings");
         this.queryExecutor = Objects.requireNonNull(queryExecutor, "queryExecutor");
@@ -113,7 +123,21 @@ public final class CascadaEngineFactory implements AutoCloseable {
         }
         this.cubeCatalog = new CubeShapeCatalog();
         GapQueryRewriterPort gapQueryRewriter = createGapQueryRewriter();
-        this.warmingOrchestrator = createWarmingOrchestrator(gapQueryRewriter, validatedConfiguration);
+        // The current registered-source deployment grants the same table visibility to every SQL caller.
+        // Deployments with different effective policies must configure separate scope identities.
+        var exactSql = new ExactCubeSqlAdapter(batchPaths(), settings.cacheExecution().timeColumnName());
+        BucketSourceResolver bucketSources = null;
+        ExactCubeExecution exactCube = null;
+        if (queryExecutor instanceof LatestQueryExecutorPort latest) {
+            bucketSources = new BucketSourceResolver(exactSql, latest,
+                    Objects.toString(accessScope, ""), settings.cacheExecution().timeColumnName());
+            if (exactCubeEnabled && accessScope != null && !accessScope.isBlank()) {
+                exactCube = new ExactCubeExecution(exactSql, cacheBackend.exactCubeStore(), latest, bucketSources,
+                        Clock.systemUTC(), settings.cacheExecution().bucketSeconds(),
+                        settings.cacheExecution().mergeWorkerCount(), mergeTasks);
+            }
+        }
+        this.warmingOrchestrator = createWarmingOrchestrator(gapQueryRewriter, validatedConfiguration, exactCube, bucketSources);
         CacheExecutionEngine executionEngine = new CacheExecutionEngine(cacheBackend, queryExecutor,
                 gapQueryRewriter, settings.cacheExecution(), coverageIndex, cubeCatalog, cacheTasks,
                 Clock.systemUTC(), mergeTasks);
@@ -121,7 +145,7 @@ public final class CascadaEngineFactory implements AutoCloseable {
                 validatedConfiguration, new QueryHashGenerator(), executionEngine, queryExecutor,
                 applicationSettings.warming().enabled() ? warmingOrchestrator : null);
         this.logicalQueryUseCase = new ExecuteLogicalQueryService(createTranslator(), createCanonicalizer(),
-                cachedQueryUseCase, queryExecutor);
+                cachedQueryUseCase, queryExecutor, exactCube, bucketSources);
         this.administrationService = new CacheAdministrationService(cacheBackend, coverageIndex, cubeCatalog);
         mergeTasks.prestartAllCoreThreads();
         decodeTasks.prestartAllCoreThreads();
@@ -133,7 +157,8 @@ public final class CascadaEngineFactory implements AutoCloseable {
     }
 
     private WarmingOrchestrator createWarmingOrchestrator(GapQueryRewriterPort gapQueryRewriter,
-                                                          CacheConfiguration safetyConfiguration) {
+                                                          CacheConfiguration safetyConfiguration, ExactCubeExecution exactCube,
+                                                          BucketSourceResolver bucketSources) {
         WarmingSettings warming = applicationSettings.warming();
         return new WarmingOrchestrator(cacheBackend, queryExecutor, gapQueryRewriter,
                 new WarmingQueue(warming.maximumPatterns()), popularityTracker, coverageIndex, createCanonicalizer(),
@@ -141,7 +166,7 @@ public final class CascadaEngineFactory implements AutoCloseable {
                 new WarmingConfiguration(settings.cacheExecution().bucketSeconds(), settings.warmingTopNQueries(),
                         warming.maximumPatterns(), warming.lookback(), applicationSettings.cacheSafety().maximumCachedRows(),
                         settings.cacheExecution().fixedStepSeconds()),
-                Clock.systemUTC(), safetyConfiguration);
+                Clock.systemUTC(), safetyConfiguration, exactCube, bucketSources);
     }
 
     private ValkeyCacheBackendAdapter createCacheBackend() {
@@ -185,12 +210,14 @@ public final class CascadaEngineFactory implements AutoCloseable {
 
     /** Calcite canonicalisation, behind the cache's port. */
     private SqlCanonicalizerPort createCanonicalizer() {
-        Set<String> batchPaths = applicationSettings.tables().isEmpty()
-                ? Set.of(settings.mainTablePath())
-                : applicationSettings.tables().stream().filter(table -> table.sourceType().equals("HOT_BATCH"))
-                        .map(TableSettings::deltaPath).collect(Collectors.toSet());
-        return new CalciteCanonicalObjectFactory(timeDimensions(), batchPaths,
+        return new CalciteCanonicalObjectFactory(timeDimensions(), batchPaths(),
                 settings.cacheExecution().fixedStepSeconds());
+    }
+
+    private Set<String> batchPaths() {
+        return applicationSettings.tables().isEmpty() ? Set.of(settings.mainTablePath())
+                : applicationSettings.tables().stream().filter(table -> table.sourceType().equals("HOT_BATCH"))
+                        .map(TableSettings::deltaPath).collect(Collectors.toUnmodifiableSet());
     }
 
     /**

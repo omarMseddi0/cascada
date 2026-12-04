@@ -503,7 +503,7 @@ class ValkeySparkProcessIntegrationTest {
         int beforeCold = physicalCalls.get();
         var cold = query.query(sql);
         same(cold.frame(), expected);
-        assertThat(cold.servedThroughCache()).as(name + " cache eligibility").isEqualTo(warms);
+        assertThat(cold.servedThroughCache()).as(name + " cold route").isFalse();
         assertThat(physicalCalls.get()).isEqualTo(beforeCold + 1);
         assertThat(factory.measureCacheSizeUseCase().measureCacheSize().bucketCount()).isZero();
 
@@ -511,7 +511,9 @@ class ValkeySparkProcessIntegrationTest {
         assertThat(firstWarm.path("bucketsWarmed").asInt()).isEqualTo(warms ? 1 : 0);
 
         int beforeMixed = physicalCalls.get();
-        same(query.query(sql).frame(), expected);
+        var mixed = query.query(sql);
+        same(mixed.frame(), expected);
+        assertThat(mixed.servedThroughCache()).as(name + " mixed route").isEqualTo(warms);
         assertThat(physicalCalls.get()).as(name + " queries for the missing range or bypass")
                 .isEqualTo(beforeMixed + 1);
 
@@ -519,7 +521,9 @@ class ValkeySparkProcessIntegrationTest {
         assertThat(secondWarm.path("bucketsWarmed").asInt()).isEqualTo(warms ? 1 : 0);
 
         int beforeHot = physicalCalls.get();
-        same(query.query(sql).frame(), expected);
+        var hot = query.query(sql);
+        same(hot.frame(), expected);
+        assertThat(hot.servedThroughCache()).as(name + " hot route").isEqualTo(warms);
         assertThat(physicalCalls.get()).as(name + " Spark calls after warming")
                 .isEqualTo(beforeHot + (warms ? 0 : 1));
 

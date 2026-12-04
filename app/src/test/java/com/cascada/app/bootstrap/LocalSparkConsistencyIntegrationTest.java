@@ -227,17 +227,21 @@ class LocalSparkConsistencyIntegrationTest {
         ResultFrame expected = direct.execute(q.sql);
         Harness cold = new Harness(false);
         var first = cold.service.query(q.sql);
-        assertThat(first.servedThroughCache()).as(q.name + " eligibility").isEqualTo(q.mergeable);
+        assertThat(first.servedThroughCache()).as(q.name + " cold route").isFalse();
         same(first.frame(), expected, q.sql, q.name + ":cold");
         cold.executed.clear();
         same(cold.service.query(q.sql).frame(), expected, q.sql, q.name + ":repeat");
         var canonical = canonicalizer.canonicalize(q.sql);
+        assertThat(SafetyRuleRegistry.defaultRegistry().evaluate(canonical, CacheConfiguration.defaults()).isBypass())
+                .as(q.name + " eligibility").isEqualTo(!q.mergeable);
         if (q.mergeable && canonical.metadata().isTimeSeries() && q.name.startsWith("timeseries"))
             assertThat(cold.executed).as("a read-only cold path remains a miss until warming").hasSize(1);
         if (q.mergeable) {
             Harness partial = new Harness(false);
             partial.seed(q.sql, List.of(BASE + DAY, BASE + 3 * DAY, BASE + 5 * DAY));
-            same(partial.service.query(q.sql).frame(), expected, q.sql, q.name + ":disjoint-partial");
+            var mixed = partial.service.query(q.sql);
+            assertThat(mixed.servedThroughCache()).isTrue();
+            same(mixed.frame(), expected, q.sql, q.name + ":disjoint-partial");
             assertThat(partial.executed).as("partial must execute a rewritten gap").hasSize(1);
             assertThat(partial.executed.get(0)).doesNotContain("LIMIT");
             Harness all = new Harness(false);
@@ -246,7 +250,9 @@ class LocalSparkConsistencyIntegrationTest {
             long lastDay = q.name.equals("head-body-tail") ? BASE + 5 * DAY : BASE + 6 * DAY;
             for (long day = firstDay; day <= lastDay; day += DAY) complete.add(day);
             all.seed(q.sql, complete);
-            same(all.service.query(q.sql).frame(), expected, q.sql, q.name + ":all-body");
+            var warm = all.service.query(q.sql);
+            assertThat(warm.servedThroughCache()).isTrue();
+            same(warm.frame(), expected, q.sql, q.name + ":all-body");
             assertThat(all.executed).hasSize(q.name.equals("head-body-tail") ? 1 : 0);
         }
         System.out.println("CONSISTENCY_PASS " + q.name);
@@ -332,7 +338,7 @@ class LocalSparkConsistencyIntegrationTest {
                 // compare the rows as a set and check that the ordered column descends.
                 Harness h = new Harness(true);
                 var result = h.service.query(sql);
-                assertThat(result.servedThroughCache()).isTrue();
+                assertThat(result.servedThroughCache()).isFalse();
                 String unordered = sql.substring(0, sql.indexOf(" ORDER BY"));
                 ResultFrame expected = direct.execute(sql);
                 same(result.frame(), expected, unordered, "complex-cached");

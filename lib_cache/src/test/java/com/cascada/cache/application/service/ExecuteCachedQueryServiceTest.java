@@ -95,7 +95,7 @@ class ExecuteCachedQueryServiceTest {
     }
 
     @Test
-    void aSafeQueryGoesThroughTheCacheEngineAndReportsCached() {
+    void aColdQueryReportsItsDirectSparkExecution() {
         SafetyRuleRegistry neverBypass = new SafetyRuleRegistry(List.of());
         AtomicInteger sparkCalls = new AtomicInteger();
         QueryExecutorPort spark = sql -> {
@@ -105,7 +105,7 @@ class ExecuteCachedQueryServiceTest {
 
         QueryResult result = useCase(neverBypass, spark).execute(canonical());
 
-        assertThat(result.servedThroughCache()).isTrue();
+        assertThat(result.servedThroughCache()).isFalse();
         assertThat(sparkCalls.get()).isEqualTo(1); // zero cached buckets -> engine's direct fast path
         assertThat(((Number) result.frame().rows().get(0).get("bytes")).doubleValue()).isEqualTo(42.0);
     }
@@ -134,7 +134,7 @@ class ExecuteCachedQueryServiceTest {
 
         QueryResult result = service.execute(canonical());
 
-        assertThat(result.servedThroughCache()).isTrue();
+        assertThat(result.servedThroughCache()).isFalse();
         assertThat(result.frame().rowCount()).isEqualTo(1);
         assertThat(((Number) result.frame().rows().get(0).get("bytes")).doubleValue()).isEqualTo(42.0);
     }

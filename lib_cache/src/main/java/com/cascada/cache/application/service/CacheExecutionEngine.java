@@ -1,15 +1,19 @@
 package com.cascada.cache.application.service;
 
 import com.cascada.cache.application.model.config.CacheExecutionConfiguration;
+import com.cascada.cache.application.model.query.BucketSourceBinding;
+import com.cascada.cache.application.model.query.QueryResult;
 import com.cascada.cache.application.execution.QueryCancellation;
 import com.cascada.cache.application.execution.QueryExecutionScope;
 import com.cascada.cache.application.port.out.BucketCachePort;
 import com.cascada.cache.application.port.out.CoverageIndexPort;
 import com.cascada.cache.application.port.out.GapQueryRewriterPort;
+import com.cascada.cache.application.port.out.LatestQueryExecutorPort;
 import com.cascada.cache.application.port.out.QueryExecutorPort;
 import com.cascada.cache.application.service.cube.CubeShapeCatalog;
 import com.cascada.cache.application.service.time.TimeBucketCalculator;
 import com.cascada.cache.domain.model.cube.QueryShape;
+import com.cascada.cache.domain.model.cube.CubeInterval;
 import com.cascada.cache.domain.frame.ResultFrame;
 import com.cascada.cache.domain.index.BucketCoverageBitmap;
 import com.cascada.cache.domain.key.CacheKeyFactory;
@@ -22,11 +26,13 @@ import com.cascada.identity.domain.model.QueryHash;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
+import java.util.function.BooleanSupplier;
 
 /**
  * Answers queries using verified cube results, cached buckets, and Spark for missing ranges.
@@ -123,14 +129,81 @@ public final class CacheExecutionEngine {
                 Objects.requireNonNull(mergeExecutor, "mergeExecutor"));
     }
 
-    public ResultFrame execute(CanonicalQueryObject canonicalObject, QueryHash queryHash) {
+    /** Read only this query hash, and only if its buckets cover the entire requested window. */
+    public Optional<ResultFrame> tryReadComplete(CanonicalQueryObject query, QueryHash queryHash) {
+        return tryReadComplete(query, queryHash, null);
+    }
+
+    public Optional<ResultFrame> tryReadComplete(CanonicalQueryObject query, QueryHash queryHash,
+                                                  BucketSourceBinding source) {
         requireActive();
-        String revision = readCubeRevision(canonicalObject);
+        try {
+            var range = query.timeRange();
+            var buckets = timeBucketCalculator.getCompletedBuckets(range.startTimestampSeconds(),
+                    range.endTimestampSeconds(), clock.instant().getEpochSecond());
+            if (buckets.body().isEmpty() || buckets.head().isPresent() || buckets.tail().isPresent()) {
+                return Optional.empty();
+            }
+            var certificates = certificates(source, buckets.body());
+            List<String> keys = bucketKeys(queryHash, buckets.body(), source, certificates);
+            if (keys.isEmpty()) return Optional.empty();
+            // Positive bitmap hits still go through the ordinary reader, which detects vanished
+            // buckets. A partial bitmap cannot rule out buckets warmed by another process.
+            boolean allKnown = source == null
+                    && knownPresence(queryHash, buckets.body()).filter(CacheExecutionEngine::allPresent).isPresent();
+            if (!allKnown && !allPresent(backendPresence(keys))) return Optional.empty();
+
+            var merge = frameMergeService.incremental(query);
+            var vanished = new ArrayList<Long>();
+            readCachedFrames(keys, buckets.body(), merge, vanished);
+            if (!vanished.isEmpty()) return Optional.empty();
+            var frame = merge.finish();
+            return certificates.equals(certificates(source, buckets.body())) ? Optional.of(frame) : Optional.empty();
+        } catch (RuntimeException unavailable) {
+            propagateCancellation(unavailable);
+            return Optional.empty();
+        }
+    }
+
+    private static boolean allPresent(List<Boolean> mask) {
+        return mask.stream().allMatch(Boolean.TRUE::equals);
+    }
+
+    private List<String> bucketKeys(QueryHash queryHash, List<Long> starts, BucketSourceBinding source,
+                                      Map<CubeInterval, String> certificates) {
+        var keys = new ArrayList<String>(starts.size());
+        for (long bucketStart : starts) {
+            if (source == null) {
+                keys.add(CacheKeyFactory.buildBucketKey(queryHash, bucketStart, configuration.bucketSeconds()));
+            } else {
+                String certificate = certificates.get(interval(bucketStart));
+                if (certificate == null) return List.of();
+                keys.add(CacheKeyFactory.buildCertifiedBucketKey(queryHash, bucketStart,
+                        configuration.bucketSeconds(), certificate));
+            }
+        }
+        return keys;
+    }
+
+    public ResultFrame execute(CanonicalQueryObject canonicalObject, QueryHash queryHash) {
+        return executeResult(canonicalObject, queryHash, null).frame();
+    }
+
+    public QueryResult executeResult(CanonicalQueryObject canonicalObject, QueryHash queryHash,
+                                     BucketSourceBinding source) {
+        return executeResult(canonicalObject, queryHash, source, () -> true);
+    }
+
+    QueryResult executeResult(CanonicalQueryObject canonicalObject, QueryHash queryHash,
+                              BucketSourceBinding source, BooleanSupplier permitsReuse) {
+        requireActive();
+        String revision = source == null ? readCubeRevision(canonicalObject) : null;
         QueryShape queryShape = revision == null ? null : CubeShapeCatalog.shapeOf(canonicalObject);
         if (revision != null) {
             Optional<ResultFrame> cubeAnswer = findCurrentCubeAnswer(canonicalObject, queryShape, revision);
             if (cubeAnswer.isPresent()) {
-                return cubeAnswer.get();
+                return permitsReuse.getAsBoolean() ? new QueryResult(cubeAnswer.get(), true)
+                        : executeAuthoritatively(canonicalObject, null, null);
             }
         }
 
@@ -148,19 +221,18 @@ public final class CacheExecutionEngine {
         }
         List<Long> completedBucketStarts = buckets.body();
 
-        List<String> requiredKeys = new ArrayList<>(completedBucketStarts.size());
-        for (long bucketStart : completedBucketStarts) {
-            requiredKeys.add(CacheKeyFactory.buildBucketKey(queryHash, bucketStart, configuration.bucketSeconds()));
-        }
-
-        // Fast path 1: nothing cacheable -> run the physical SQL directly.
-        if (requiredKeys.isEmpty()) {
+        if (completedBucketStarts.isEmpty()) {
             return executeAuthoritatively(canonicalObject, queryShape, revision);
         }
 
+        Map<CubeInterval, String> certificates;
+        List<String> requiredKeys;
         List<Boolean> presenceMask;
         try {
-            presenceMask = resolvePresence(queryHash, completedBucketStarts, requiredKeys);
+            certificates = certificates(source, completedBucketStarts);
+            requiredKeys = bucketKeys(queryHash, completedBucketStarts, source, certificates);
+            presenceMask = requiredKeys.isEmpty() ? List.of() : source == null
+                    ? resolvePresence(queryHash, completedBucketStarts, requiredKeys) : backendPresence(requiredKeys);
         } catch (RuntimeException cacheFailure) {
             propagateCancellation(cacheFailure);
             return executeAuthoritatively(canonicalObject, queryShape, revision);
@@ -182,6 +254,7 @@ public final class CacheExecutionEngine {
         if (cachedKeys.isEmpty()) {
             return executeAuthoritatively(canonicalObject, queryShape, revision);
         }
+        if (!permitsReuse.getAsBoolean()) return executeAuthoritatively(canonicalObject, null, null);
 
         GapPlan gapPlan = new GapPlan(buckets.head(), missingBucketStarts, buckets.tail());
         IncrementalFrameMerge merge = frameMergeService.incremental(canonicalObject);
@@ -221,14 +294,36 @@ public final class CacheExecutionEngine {
         }
 
         try {
-            return catalogFullWindowAnswer(canonicalObject, queryShape,
-                    merge.finish(), revision, cachedKeys);
+            var answer = merge.finish();
+            if (source != null) {
+                var current = certificates(source, cachedBucketStarts);
+                for (var entry : current.entrySet()) {
+                    if (!entry.getValue().equals(certificates.get(entry.getKey()))) {
+                        throw new IllegalStateException("cached source population changed");
+                    }
+                }
+                if (current.size() != cachedBucketStarts.size()) {
+                    throw new IllegalStateException("cached source population is unavailable");
+                }
+            }
+            return new QueryResult(catalogFullWindowAnswer(canonicalObject, queryShape,
+                    answer, revision, cachedKeys), vanishedBucketStarts.size() < cachedKeys.size());
         } catch (RuntimeException cacheOrMergeFailure) {
             propagateCancellation(cacheOrMergeFailure);
             // A decoded but corrupt/incompatible cache frame must not make the query unavailable.
             // The full physical query is authoritative and avoids trusting any cache-derived data.
             return executeAuthoritatively(canonicalObject, queryShape, revision);
         }
+    }
+
+    private CubeInterval interval(long start) {
+        return new CubeInterval(start, Math.addExact(start, configuration.bucketSeconds()));
+    }
+
+    private Map<CubeInterval, String> certificates(BucketSourceBinding binding, List<Long> starts) {
+        if (binding == null) return Map.of();
+        return ((LatestQueryExecutorPort) sparkExecutor).certifyBuckets(binding.source(), binding.timeColumn(),
+                starts.stream().map(this::interval).toList());
     }
 
     private String readCubeRevision(CanonicalQueryObject query) {
@@ -317,6 +412,10 @@ public final class CacheExecutionEngine {
      * guard in {@link #execute} corrects any stale present-bit, so this can never lose data.
      */
     private List<Boolean> resolvePresence(QueryHash queryHash, List<Long> bodyDays, List<String> requiredKeys) {
+        return knownPresence(queryHash, bodyDays).orElseGet(() -> backendPresence(requiredKeys));
+    }
+
+    private Optional<List<Boolean>> knownPresence(QueryHash queryHash, List<Long> bodyDays) {
         if (coverageIndex != null) {
             try {
                 Optional<BucketCoverageBitmap> bitmap = coverageIndex.load(queryHash, configuration.bucketSeconds());
@@ -324,7 +423,7 @@ public final class CacheExecutionEngine {
                     List<Boolean> mask = bitmap.get().presenceMask(bodyDays);
                     if (mask != null && mask.size() == bodyDays.size()
                             && mask.stream().noneMatch(Objects::isNull)) {
-                        return mask;
+                        return Optional.of(mask);
                     }
                 }
             } catch (RuntimeException ignored) {
@@ -332,6 +431,10 @@ public final class CacheExecutionEngine {
                 // The index is advisory. A failed/corrupt index falls through to backend EXISTS.
             }
         }
+        return Optional.empty();
+    }
+
+    private List<Boolean> backendPresence(List<String> requiredKeys) {
         List<Boolean> mask = cacheBackend.existsForKeys(requiredKeys);
         if (mask == null || mask.size() != requiredKeys.size() || mask.stream().anyMatch(Objects::isNull)) {
             throw new IllegalStateException("cache returned an invalid presence mask");
@@ -339,10 +442,10 @@ public final class CacheExecutionEngine {
         return mask;
     }
 
-    private ResultFrame executeAuthoritatively(CanonicalQueryObject canonicalObject,
+    private QueryResult executeAuthoritatively(CanonicalQueryObject canonicalObject,
                                                QueryShape queryShape, String revision) {
-        return catalogFullWindowAnswer(canonicalObject, queryShape,
-                executeSql(canonicalObject.physicalSql()), revision, List.of());
+        return new QueryResult(catalogFullWindowAnswer(canonicalObject, queryShape,
+                executeSql(canonicalObject.originalPhysicalSql()), revision, List.of()), false);
     }
 
     /** A window touching the live bucket would freeze in-progress data, so only finished windows are catalogued. */

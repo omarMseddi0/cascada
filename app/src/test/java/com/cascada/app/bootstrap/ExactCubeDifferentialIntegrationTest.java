@@ -75,6 +75,8 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 
+import static com.cascada.app.infra.configs.EngineBackendFixture.backendOf;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Exercises the production logical-entry composition root with independent ordinary Spark SQL. */
@@ -418,7 +420,7 @@ class ExactCubeDifferentialIntegrationTest {
             var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) factory.warmCacheUseCase();
             assertThat(warmer.warmSinglePattern(hash, canonical, 0, HIGH * DAY - 1, false).bucketsWarmed()).isZero();
 
-            var backend = factory.cacheBackendForShutdown();
+            var backend = backendOf(factory);
             var fake = ResultFrame.builder().column("region", ColumnType.STRING).column("amount", ColumnType.LONG)
                     .row("partial-only", 7L).build();
             for (long day = 0; day < HIGH; day++) {
@@ -513,7 +515,7 @@ class ExactCubeDifferentialIntegrationTest {
             factory.recordQueryDemandUseCase().recordQuery(hash, canonical);
             assertThat(warmer.warmLookbackWindow(30 * DAY, Duration.ofDays(15)).bucketsWarmed()).isEqualTo(15);
             var sameQueryKeys = certifiedKeys(hash, 15, 30, DAY, SCOPE);
-            factory.cacheBackendForShutdown().visitKeys(sameQueryKeys, (index, bucket) ->
+            backendOf(factory).visitKeys(sameQueryKeys, (index, bucket) ->
                     assertThat(bucket).hasValueSatisfying(frame -> assertThat(frame.rowCount()).isEqualTo(310)));
 
             var expectedKeys = new ArrayList<>(sameQueryKeys);
@@ -569,7 +571,7 @@ class ExactCubeDifferentialIntegrationTest {
              var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             var keys = warm(factory, aggregate("AVG", "region, device", 0, HIGH, ""), 0, HIGH);
             String changedKey = keys.getFirst();
-            var backend = (ValkeyCacheBackendAdapter) factory.cacheBackendForShutdown();
+            var backend = (ValkeyCacheBackendAdapter) backendOf(factory);
             var delegate = backend.exactCubeStore();
             var allPlanned = new CompletableFuture<Void>();
             var releaseReads = new CompletableFuture<Void>();
@@ -669,7 +671,7 @@ class ExactCubeDifferentialIntegrationTest {
                 assertThat(report.bucketsWarmed()).isZero();
                 assertThat(report.bucketsSkipped()).isEqualTo(1);
                 String key = certifiedKeys(hash, 0, 1, DAY, SCOPE).getFirst();
-                assertThat(factory.cacheBackendForShutdown().existsForKeys(List.of(key))).containsExactly(false);
+                assertThat(backendOf(factory).existsForKeys(List.of(key))).containsExactly(false);
                 var expected = oracle.execute(physical(query));
                 assertThat(expected.rowCount()).isEqualTo(2);
                 assertThat(expected.hasLossyStrings()).isTrue();
@@ -708,7 +710,7 @@ class ExactCubeDifferentialIntegrationTest {
             String key = warm(factory, producer, 0, 1).getFirst();
             var entry = factory.executeLogicalQueryUseCase();
             check(consumer, false, entry.query(consumer), "exact-cube");
-            var backend = factory.cacheBackendForShutdown();
+            var backend = backendOf(factory);
             backend.store(key, ResultFrame.builder().column("corrupted", ColumnType.LONG).row(1L).build(), Duration.ofHours(1));
             tracked.calls.clear();
             var result = entry.query(consumer);
@@ -751,7 +753,7 @@ class ExactCubeDifferentialIntegrationTest {
                         .isInstanceOf(java.util.concurrent.CancellationException.class);
             }
             check(consumer, false, entry.query(consumer), "exact-cube");
-            assertThat(factory.cacheBackendForShutdown().existsForKeys(keys)).containsExactly(true);
+            assertThat(backendOf(factory).existsForKeys(keys)).containsExactly(true);
         }
     }
 
@@ -818,7 +820,7 @@ class ExactCubeDifferentialIntegrationTest {
             assertThat(tracked.sourceChecks.sum()).isEqualTo(checksBefore + 1);
             var key = certifiedKeys(hash, 0, 1, hour, SCOPE).getFirst();
             var liveKey = certifiedKeys(hash, 1, 2, hour, SCOPE).getFirst();
-            assertThat(factory.cacheBackendForShutdown().existsForKeys(List.of(key, liveKey))).containsExactly(true, false);
+            assertThat(backendOf(factory).existsForKeys(List.of(key, liveKey))).containsExactly(true, false);
 
             var entry = factory.executeLogicalQueryUseCase();
             for (long commitSeconds : List.of(hour + 360, hour + 540)) {
@@ -1066,7 +1068,7 @@ class ExactCubeDifferentialIntegrationTest {
                 var canonical = canonicalize(query);
                 var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
                 String oldKey = com.cascada.cache.domain.models.key.CacheKeyFactory.buildBucketKey(hash, 0, DAY);
-                old.cacheBackendForShutdown().store(oldKey,
+                backendOf(old).store(oldKey,
                         ResultFrame.builder().column("region", ColumnType.STRING).row("old").build(), Duration.ofHours(1));
                 var result = enabled.executeLogicalQueryUseCase().query(query);
                 check(query, false, result, "latest-spark");

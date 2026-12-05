@@ -118,6 +118,16 @@ class ApplicationIntegrationTest {
             assertThat(post(client, runtime.httpPort(), "/query", "{\"sql\":\"SELECT t.ts FROM traffic t JOIN traffic u ON t.ts=u.ts\"}").statusCode()).isEqualTo(200);
         }
     }
+    @Test
+    void rejectsFractionalHourBucketsBeforeOpeningTheBackend() {
+        var execution = new CacheExecutionConfiguration(5_400, 300, "ts");
+        var settings = new EngineSettings(execution, "invalid-uri", "traffic", "/tmp/traffic", true, 10);
+
+        assertThatThrownBy(() -> new CascadaEngineFactory(settings, sql -> ResultFrame.empty()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("CASCADA_BUCKET_SECONDS must be a whole number of hours");
+    }
+
     @Test void rejectsIncompatibleTableClocksBeforeOpeningTheBackend() {
         var application = new ApplicationSettings(ServerSettings.defaults(), WarmingSettings.defaults(),
                 List.of(new TableSettings("traffic", "/tmp/traffic", Map.of("ts", "other_clock"), Set.of("ts"))));

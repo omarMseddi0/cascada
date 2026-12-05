@@ -1,5 +1,6 @@
 package com.cascada.cache.domain.models.safety;
 
+import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
 import com.cascada.cache.domain.models.time.CacheTimeConstants;
 import java.util.Optional;
 import java.util.Set;
@@ -47,6 +48,20 @@ public record CacheConfiguration(Set<String> impossibleAggregates, Set<String> h
                 CacheTimeConstants.DEFAULT_CACHE_STEP_SECONDS,
                 24,
                 Optional.empty());
+    }
+
+    /** Resolves safety rules for the cache's configured storage grain. */
+    public static CacheConfiguration forExecution(CacheExecutionConfiguration execution,
+                                                  Set<String> highCardinalityColumns,
+                                                  Set<String> liquidClusteredFilterColumns,
+                                                  Long minimumCacheableTimeRangeSeconds) {
+        long bucketSeconds = execution.bucketSeconds();
+        if (bucketSeconds % 3_600L != 0) {
+            throw new IllegalArgumentException("CASCADA_BUCKET_SECONDS must be a whole number of hours");
+        }
+        return new CacheConfiguration(HOLISTIC_AGGREGATE_MARKERS, highCardinalityColumns,
+                liquidClusteredFilterColumns, execution.fixedStepSeconds(), Math.toIntExact(bucketSeconds / 3_600L),
+                Optional.ofNullable(minimumCacheableTimeRangeSeconds));
     }
 
     public CacheConfiguration withHighCardinalityColumns(Set<String> columns) {

@@ -42,6 +42,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import static com.cascada.app.infra.configs.EngineBackendFixture.backendOf;
+
 import static org.assertj.core.api.Assertions.*;
 
 /** Real Spark, Delta, HTTP/gRPC and Valkey with an empty, dedicated test database. */
@@ -245,7 +247,7 @@ class ValkeySparkProcessIntegrationTest {
         same(factory.executeLogicalQueryUseCase().query(sql).frame(),truth(sql));
         var warmed=post("/cache/warm",Map.of("start",BASE+123,"end",END-177));
         assertThat(warmed.get("bucketsWarmed").asInt()).isEqualTo(6);
-        var backend=factory.cacheBackendForShutdown();
+        var backend=backendOf(factory);
         assertThat(backend.sizeReport().bucketCount()).isEqualTo(6);
         assertThat(backend.sizeReport().totalBytes()).isPositive();
         var canonical=new CalciteCanonicalObjectFactory().canonicalize(translator.translateToPhysicalSql(sql));

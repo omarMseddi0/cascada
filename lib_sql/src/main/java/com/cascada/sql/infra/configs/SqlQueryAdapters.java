@@ -24,7 +24,11 @@ public final class SqlQueryAdapters {
         this.catalog = catalog;
         this.batchPaths = Set.copyOf(batchPaths);
         this.cache = cache;
-        var columns = new HashSet<>(catalog.physicalTimeColumns());
+        Set<String> registeredTimeColumns = catalog.physicalTimeColumns();
+        if (!registeredTimeColumns.stream().allMatch(cache.timeColumnName()::equalsIgnoreCase)) {
+            throw new IllegalArgumentException("Table physical time columns must match the configured cache time column");
+        }
+        var columns = new HashSet<>(registeredTimeColumns);
         columns.add(cache.timeColumnName());
         this.timeDimensions = new TimeDimensionMap(columns);
     }

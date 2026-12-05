@@ -44,7 +44,6 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -208,14 +207,8 @@ public final class CascadaEngineFactory implements AutoCloseable {
     private TableCatalog createTableCatalog() {
         if (!applicationSettings.tables().isEmpty()) {
             TableCatalog catalog = new TableCatalog();
-            applicationSettings.tables().forEach(table -> {
-                RegisteredTable registered = new RegisteredTable(table.logicalName(), table.deltaPath(),
-                        table.columnMappings(), table.timeColumns());
-                if (!registered.physicalTimeColumns().stream()
-                        .allMatch(settings.cacheExecution().timeColumnName()::equalsIgnoreCase))
-                    throw new IllegalArgumentException("Table physical time columns must match the configured cache time column");
-                catalog.register(registered);
-            });
+            applicationSettings.tables().forEach(table -> catalog.register(
+                    new RegisteredTable(table.logicalName(), table.deltaPath(), table.columnMappings(), table.timeColumns())));
             return catalog;
         }
         return new TableCatalog().register(RegisteredTable.of(
@@ -264,20 +257,14 @@ public final class CascadaEngineFactory implements AutoCloseable {
         return warmingOrchestrator;
     }
 
-    public CacheBackendPort cacheBackendForShutdown() {
+    CacheBackendPort cacheBackend() {
         return cacheBackend;
     }
 
     private CacheConfiguration resolveCacheSafetyConfiguration() {
-        long bucketSeconds = settings.cacheExecution().bucketSeconds();
-        if (bucketSeconds % 3_600L != 0) {
-            throw new IllegalArgumentException("CASCADA_BUCKET_SECONDS must be a whole number of hours");
-        }
         CacheSafetySettings safety = applicationSettings.cacheSafety();
-        return new CacheConfiguration(CacheConfiguration.defaults().impossibleAggregates(),
-                safety.highCardinalityColumns(), safety.liquidClusteredFilterColumns(),
-                settings.cacheExecution().fixedStepSeconds(), Math.toIntExact(bucketSeconds / 3_600L),
-                Optional.ofNullable(safety.minimumCacheableTimeRangeSeconds()));
+        return CacheConfiguration.forExecution(settings.cacheExecution(), safety.highCardinalityColumns(),
+                safety.liquidClusteredFilterColumns(), safety.minimumCacheableTimeRangeSeconds());
     }
 
     @Override

@@ -3,18 +3,15 @@ package com.cascada.cache.domain.services.cube;
 import com.cascada.cache.domain.models.cube.CubeColumnType;
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
 import com.cascada.cache.domain.models.query.ExactCubePlan;
-import com.cascada.cache.domain.models.query.BucketCubeBinding;
-import com.cascada.cache.domain.models.query.BucketSourceBinding;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.merge.AverageIngredients;
-import com.cascada.cache.domain.models.cube.CubeOperation;
 import java.util.EnumMap;
 import java.util.concurrent.Executor;
 import com.cascada.cache.domain.models.query.ExactCubeTrace;
 import com.cascada.cache.domain.models.query.QueryResult;
 import com.cascada.cache.domain.ports.in.ExecuteCachedQueryUseCase;
 import com.cascada.cache.domain.ports.out.ExactCubeSqlPort;
-import com.cascada.cache.domain.ports.out.ExactCubeStorePort;
+import com.cascada.cache.domain.ports.out.ReadExactCubePort;
 import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
 import com.cascada.cache.domain.models.cube.ExactCubeFragment;
 import com.cascada.cache.domain.models.cube.CubePopulation;
@@ -25,7 +22,6 @@ import com.cascada.cache.domain.models.cube.ExactCubeSource;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
 import com.cascada.cache.domain.models.time.BucketMath;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.EnumSet;
@@ -40,7 +36,7 @@ import java.util.logging.Logger;
 public final class ExactCubeExecution {
     private static final Logger LOGGER = Logger.getLogger(ExactCubeExecution.class.getName());
     private final ExactCubeSqlPort sql;
-    private final ExactCubeStorePort store;
+    private final ReadExactCubePort store;
     private final LatestQueryExecutorPort executor;
     private final BucketSourceResolver sources;
     private final Clock clock;
@@ -48,7 +44,7 @@ public final class ExactCubeExecution {
     private final int mergeWorkers;
     private final Executor mergeExecutor;
 
-    public ExactCubeExecution(ExactCubeSqlPort sql, ExactCubeStorePort store, LatestQueryExecutorPort executor,
+    public ExactCubeExecution(ExactCubeSqlPort sql, ReadExactCubePort store, LatestQueryExecutorPort executor,
                               BucketSourceResolver sources, Clock clock, long bucketSeconds,
                               int mergeWorkers, Executor mergeExecutor) {
         this.sql = sql;
@@ -80,8 +76,8 @@ public final class ExactCubeExecution {
         var query = recognized.get();
         var source = observed.get();
         var population = new CubePopulation(source, query.timeColumn(), query.predicate(), query.input());
-        String rejection = rejection(query, source);
-        if (rejection != null) return direct(physicalSql, rejection, List.of(), List.of(), 0);
+        var rejection = ExactCubeEligibility.rejection(query, source, clock.instant().getEpochSecond());
+        if (rejection.isPresent()) return direct(physicalSql, rejection.orElseThrow(), List.of(), List.of(), 0);
         return executeObserved(physicalSql, query, population, existing);
     }
 
@@ -91,32 +87,6 @@ public final class ExactCubeExecution {
                 + ", executed=" + (result.servedThroughCache() ? "ordinary-cache" : "spark"));
         return new QueryResult(result.frame(), result.servedThroughCache(), new ExactCubeTrace(
                 "existing", reason, List.of(), List.of(), null, 0));
-    }
-
-    private String rejection(ExactCubeQuery query, ExactCubeSource source) {
-        var interval = query.interval();
-        if (interval.end() > clock.instant().getEpochSecond()) {
-            return "window-ends-in-future";
-        }
-        CubeColumnType inputType = source.types().get(query.input());
-        if (source.types().get(query.timeColumn()) != CubeColumnType.LONG
-                || inputType == null || !inputType.isIntegral() || inputType == CubeColumnType.LONG) {
-            return "unproven-integral-type";
-        }
-        for (var predicate : query.predicateTypes().entrySet()) {
-            if (!predicate.getValue().accepts(source.types().get(predicate.getKey()))) {
-                return "unproven-predicate-type";
-            }
-        }
-        if (!query.groupAliases().isEmpty() && (!source.groupByAliases()
-                || query.groupAliases().stream().anyMatch(alias ->
-                    source.types().keySet().stream().anyMatch(alias::equalsIgnoreCase)))) {
-            return "unproven-group-alias";
-        }
-        if (query.grain().stream().anyMatch(name -> !ExactCubePlanChecker.validKeyType(source.types().get(name)))) {
-            return "unproven-group-key-type";
-        }
-        return null;
     }
 
     private QueryResult executeObserved(String physicalSql, ExactCubeQuery query, CubePopulation population,
@@ -222,38 +192,6 @@ public final class ExactCubeExecution {
         }
         QueryCancellation.requireCurrentActive();
         return new QueryResult(result, true, trace("exact-cube", "verified", reads, submitted, outer, planningNanos));
-    }
-
-    /** Only ordinary AVG buckets with the original grouping columns can be indexed. */
-    public Optional<BucketCubeBinding> bindWarmBucket(String physicalSql, ExactCubeSource source) {
-        var recognized = sql.recognize(physicalSql);
-        if (recognized.isEmpty()) return Optional.empty();
-        var query = recognized.get();
-        if (query.outerSql() != null || !query.groupAliases().isEmpty()) return Optional.empty();
-        var averages = query.projections().stream().filter(p -> p.operation() == CubeOperation.AVG).toList();
-        if (averages.size() != 1 || !query.grain().stream().allMatch(key -> query.projections().stream()
-                .anyMatch(p -> p.operation() == CubeOperation.KEY && p.column().equals(key) && p.label().equals(key)))) {
-            return Optional.empty();
-        }
-        if (!query.path().equals(source.path()) || rejection(query, source) != null) return Optional.empty();
-        return Optional.of(new BucketCubeBinding(
-                new CubePopulation(source, query.timeColumn(), query.predicate(), query.input()),
-                query.grain(), averages.getFirst().label()));
-    }
-
-    public Optional<BucketSourceBinding> warmSource(String physicalSql) {
-        return sql.ordinarySource(physicalSql).flatMap(sources::observe).flatMap(sources::certifiedSource);
-    }
-
-    public Optional<String> certificate(BucketSourceBinding source, CubeInterval interval) {
-        return Optional.ofNullable(executor.certifyBuckets(source.source(), source.timeColumn(), List.of(interval))
-                .get(interval));
-    }
-
-    public boolean storeWarmBucket(String key, ResultFrame frame, Duration ttl, String generation,
-                                   CubeInterval interval, BucketCubeBinding binding, String certificate) {
-        return store.storeBucket(key, frame, ttl, generation, binding.population(),
-                interval, binding.grain(), binding.averageAlias(), certificate);
     }
 
     private QueryResult direct(String physicalSql, String reason,

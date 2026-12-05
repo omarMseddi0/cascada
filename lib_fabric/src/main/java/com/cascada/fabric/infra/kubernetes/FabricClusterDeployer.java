@@ -1,6 +1,5 @@
 package com.cascada.fabric.infra.kubernetes;
 
-import com.cascada.fabric.domain.ports.out.ClusterOrchestratorPort;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
@@ -11,7 +10,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * The Kubernetes {@link ClusterOrchestratorPort}: applies, scales, restarts and deletes resources through
+ * The Kubernetes {@link KubernetesControlPlane}: applies, scales, restarts and deletes resources through
  * the Fabric8 client — the programmatic equivalent of {@code kubectl apply -f} / {@code scale} /
  * {@code rollout restart} / {@code delete}.
  *
@@ -29,7 +28,7 @@ import java.util.stream.Collectors;
  * <p>Being an adapter is what earns it the right to import Fabric8 at all. It is constructor-injected
  * with a client so tests drive it against the Fabric8 mock API server instead of a real cluster.
  */
-public final class FabricClusterDeployer implements ClusterOrchestratorPort, AutoCloseable {
+public final class FabricClusterDeployer implements KubernetesControlPlane, AutoCloseable {
 
     private final KubernetesClient client;
 

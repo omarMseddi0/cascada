@@ -14,7 +14,8 @@ import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.fixture.ValkeyTestDatabase;
 import com.cascada.fabric.infra.manifest.ClusterManifestRenderer;
-import com.cascada.fabric.domain.ports.out.ClusterOrchestratorPort;
+import com.cascada.fabric.infra.kubernetes.KubernetesClusterDeployment;
+import com.cascada.fabric.infra.kubernetes.KubernetesControlPlane;
 import com.cascada.fabric.domain.services.ClusterLifecycleService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.grpc.*;
@@ -43,7 +44,7 @@ class ApplicationIntegrationTest {
     @Test void drivesTheExistingLibraryGraphThroughBothTransports() throws Exception {
         AtomicInteger executions = new AtomicInteger();
         List<String> clusterActions = new ArrayList<>();
-        ClusterOrchestratorPort orchestrator = new ClusterOrchestratorPort() {
+        KubernetesControlPlane orchestrator = new KubernetesControlPlane() {
             public List<String> apply(List<String> documents) {
                 assertThat(documents).hasSize(10);
                 assertThat(String.join("\n", documents)).contains("org.apache.gluten.GlutenPlugin");
@@ -62,7 +63,7 @@ class ApplicationIntegrationTest {
             if (!sql.contains(" JOIN ")) assertThat(sql).contains("C6");
             executions.incrementAndGet();
             return ResultFrame.builder().column("n", ColumnType.DOUBLE).row(10.0).build();
-        }, application, new ClusterLifecycleService(new ClusterManifestRenderer(), orchestrator))) {
+        }, application, new ClusterLifecycleService(new KubernetesClusterDeployment(new ClusterManifestRenderer(), orchestrator)))) {
             runtime.start(); HttpClient client = HttpClient.newHttpClient();
             String body = "{\"sql\":\"SELECT SUM(bytes) AS n FROM traffic WHERE ts >= 0 AND ts <= 86399\"}";
             assertThat(post(client, runtime.httpPort(), "/query", body).statusCode()).isEqualTo(200);

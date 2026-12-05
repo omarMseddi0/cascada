@@ -7,7 +7,8 @@ import com.cascada.app.app.api.QueryGrpcService;
 import com.cascada.app.app.api.QueryHttpServer;
 import com.cascada.app.app.schedulers.CacheWarmingScheduler;
 import com.cascada.app.infra.execution.LazyQueryExecutor;
-import com.cascada.app.infra.kubernetes.LazyClusterOrchestrator;
+import com.cascada.fabric.infra.kubernetes.KubernetesClusterDeployment;
+import com.cascada.fabric.infra.kubernetes.LazyClusterOrchestrator;
 import com.cascada.app.infra.configs.models.ApplicationSettings;
 import com.cascada.app.infra.configs.CascadaEngineFactory;
 import com.cascada.app.infra.configs.models.EngineSettings;
@@ -62,7 +63,7 @@ final class CascadaRuntime implements AutoCloseable {
             if (clusters == null) {
                 LazyClusterOrchestrator orchestrator = new LazyClusterOrchestrator(FabricClusterDeployer::autoConfigured);
                 resources.add(orchestrator);
-                clusters = new ClusterLifecycleService(new ClusterManifestRenderer(), orchestrator);
+                clusters = new ClusterLifecycleService(new KubernetesClusterDeployment(new ClusterManifestRenderer(), orchestrator));
             }
             http = new QueryHttpServer(applicationSettings.server(), factory.executeLogicalQueryUseCase());
             resources.add(http);

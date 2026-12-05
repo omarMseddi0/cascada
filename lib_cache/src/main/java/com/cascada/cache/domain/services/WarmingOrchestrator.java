@@ -2,6 +2,8 @@ package com.cascada.cache.domain.services;
 
 import com.cascada.cache.domain.models.query.BucketCubeBinding;
 import com.cascada.cache.domain.models.query.BucketSourceBinding;
+import com.cascada.cache.domain.models.warming.BucketWarmTarget;
+import com.cascada.cache.domain.models.warming.CertifiedWarmBucket;
 import com.cascada.cache.domain.models.warming.ResolvedWarmingQuery;
 import com.cascada.cache.domain.models.config.WarmingConfiguration;
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
@@ -11,7 +13,6 @@ import com.cascada.cache.domain.ports.out.CacheAdministrationPort;
 import com.cascada.cache.domain.ports.out.CoverageIndexPort;
 import com.cascada.cache.domain.ports.out.GapQueryRewriterPort;
 import com.cascada.cache.domain.ports.out.QueryExecutorPort;
-import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
 import com.cascada.cache.domain.ports.out.QueryPopularityPort;
 import com.cascada.cache.domain.ports.out.SqlCanonicalizerPort;
 import com.cascada.cache.domain.models.warming.PatternWarmingResult;
@@ -19,7 +20,7 @@ import com.cascada.cache.domain.models.warming.WarmingReport;
 import com.cascada.cache.domain.models.warming.ValidationCheck;
 import com.cascada.cache.domain.services.cube.CubeShapeCatalog;
 import com.cascada.cache.domain.services.cube.BucketSourceResolver;
-import com.cascada.cache.domain.services.cube.ExactCubeExecution;
+import com.cascada.cache.domain.services.cube.CertifiedBucketWarming;
 import com.cascada.cache.domain.services.hashing.QueryHashGenerator;
 import com.cascada.cache.domain.services.safety.SafetyRuleRegistry;
 import com.cascada.cache.domain.models.safety.CacheConfiguration;
@@ -28,19 +29,15 @@ import com.cascada.cache.domain.services.time.TimeBucketCalculator;
 import com.cascada.cache.domain.services.warming.DataChangeDetector;
 import com.cascada.cache.domain.services.warming.WarmingQueue;
 import com.cascada.cache.domain.models.admin.CacheScope;
-import com.cascada.cache.domain.models.frame.ColumnType;
-import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.key.CacheKeyFactory;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
 import com.cascada.cache.domain.models.query.PopularQuery;
 import com.cascada.cache.domain.models.time.BucketMath;
-import com.cascada.cache.domain.models.time.GapPlan;
 import com.cascada.cache.domain.models.time.TimeRange;
 import com.cascada.identity.domain.models.QueryHash;
 import java.math.BigInteger;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.ConcurrentModificationException;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -72,12 +69,10 @@ public final class WarmingOrchestrator implements WarmCacheUseCase {
 
     private static final Logger LOGGER = Logger.getLogger(WarmingOrchestrator.class.getName());
 
-    private final ExactCubeExecution exactCube;
+    private final CertifiedBucketWarming certifiedWarming;
     private final BucketSourceResolver bucketSources;
-    private final BucketCachePort cacheBackend;
     private final CacheAdministrationPort cacheAdministration;
-    private final QueryExecutorPort queryExecutor;
-    private final GapQueryRewriterPort gapQueryRewriter;
+    private final BucketWarmer bucketWarmer;
     private final WarmingQueue warmingQueue;
     private final QueryPopularityPort popularityTracker;
     private final CoverageIndexPort coverageIndex;
@@ -150,14 +145,13 @@ public final class WarmingOrchestrator implements WarmCacheUseCase {
                                SqlCanonicalizerPort canonicalizer, DataChangeDetector dataChangeDetector,
                                CubeShapeCatalog cubeCatalog, WarmingConfiguration configuration, Clock clock,
                                CacheConfiguration cacheConfiguration,
-                               ExactCubeExecution exactCube, BucketSourceResolver bucketSources) {
-        this.exactCube = exactCube;
+                               CertifiedBucketWarming certifiedWarming, BucketSourceResolver bucketSources) {
+        this.certifiedWarming = certifiedWarming;
         this.bucketSources = bucketSources;
-        this.cacheBackend = cacheBackend;
         this.cacheAdministration = cacheBackend instanceof CacheAdministrationPort administration
                 ? administration : null;
-        this.queryExecutor = queryExecutor;
-        this.gapQueryRewriter = gapQueryRewriter;
+        this.bucketWarmer = new BucketWarmer(cacheBackend, queryExecutor, gapQueryRewriter, coverageIndex,
+                configuration, certifiedWarming);
         this.warmingQueue = warmingQueue;
         this.popularityTracker = popularityTracker;
         this.coverageIndex = coverageIndex;
@@ -424,15 +418,15 @@ public final class WarmingOrchestrator implements WarmCacheUseCase {
         }
         long firstRepresentableBucketStart = firstBucketStart.longValueExact();
         ensureWarmWindowWithinLimit(firstRepresentableBucketStart, warmEndTimestampSeconds);
-        if (exactCube == null && bucketSources != null
+        if (certifiedWarming == null && bucketSources != null
                 && bucketSources.hasNonIntegralTime(canonicalObject.physicalSql())) {
             return new PatternWarmingResult(0, 0);
         }
-        BucketSourceBinding source = exactCube == null ? null
-                : exactCube.warmSource(canonicalObject.physicalSql()).orElse(null);
-        if (exactCube != null && source == null) return new PatternWarmingResult(0, 0);
+        BucketSourceBinding source = certifiedWarming == null ? null
+                : certifiedWarming.warmSource(canonicalObject.physicalSql()).orElse(null);
+        if (certifiedWarming != null && source == null) return new PatternWarmingResult(0, 0);
         Optional<BucketCubeBinding> binding = source == null ? Optional.empty()
-                : exactCube.bindWarmBucket(canonicalObject.physicalSql(), source.source());
+                : certifiedWarming.bindWarmBucket(canonicalObject.physicalSql(), source.source());
         int bucketsWarmed = 0;
         int bucketsSkipped = 0;
         // README caveat 1: warm only COMPLETE buckets. The bucket key claims the FULL window
@@ -453,15 +447,13 @@ public final class WarmingOrchestrator implements WarmCacheUseCase {
             }
             if (source != null && (bucketEnd == Long.MAX_VALUE
                     || bucketEnd >= BucketMath.floor(clock.instant().getEpochSecond(), bucketSeconds))) break;
-            CubeInterval interval = source == null ? null : new CubeInterval(currentBucketStart, Math.incrementExact(bucketEnd));
-            String certificate = source == null ? null : exactCube.certificate(source, interval).orElse(null);
-            String key = source == null ? CacheKeyFactory.buildBucketKey(queryHash, currentBucketStart, bucketSeconds)
-                    : certificate == null ? null
-                    : CacheKeyFactory.buildCertifiedBucketKey(queryHash, currentBucketStart, bucketSeconds, certificate);
-            if (key == null) {
+            Optional<CertifiedWarmBucket> certification = source == null ? Optional.empty()
+                    : certifiedWarming.certifyWarmBucket(source,
+                            new CubeInterval(currentBucketStart, Math.incrementExact(bucketEnd)), binding);
+            if (source != null && certification.isEmpty()) {
                 bucketsSkipped++;
-            } else if (warmBucket(queryHash, canonicalObject, currentBucketStart, bucketEnd, forceOverwrite,
-                    key, interval, certificate, source, binding)) {
+            } else if (bucketWarmer.warmBucket(queryHash, canonicalObject,
+                    warmTarget(queryHash, new TimeRange(currentBucketStart, bucketEnd), certification), forceOverwrite)) {
                 if (written != null) written.add(currentBucketStart);
                 bucketsWarmed++;
             } else {
@@ -476,78 +468,13 @@ public final class WarmingOrchestrator implements WarmCacheUseCase {
         return new PatternWarmingResult(bucketsWarmed, bucketsSkipped);
     }
 
-    private boolean warmBucket(QueryHash queryHash, CanonicalQueryObject canonicalObject, long bucketStart,
-                               long bucketEnd, boolean forceOverwrite, String key, CubeInterval interval,
-                               String certificate, BucketSourceBinding source, Optional<BucketCubeBinding> binding) {
+    private BucketWarmTarget warmTarget(QueryHash queryHash, TimeRange range, Optional<CertifiedWarmBucket> certification) {
         long bucketSeconds = configuration.bucketSeconds();
-        if (forceOverwrite) {
-            cacheBackend.evict(key);
-            if (coverageIndex != null) coverageIndex.markEvicted(queryHash, bucketSeconds, bucketStart);
-        }
-        // Valkey is authoritative. A positive bitmap bit can outlive an eviction.
-        if (!forceOverwrite && isAlreadyWarmed(key)) {
-            if (coverageIndex != null) coverageIndex.markCached(queryHash, bucketSeconds, bucketStart);
-            return false;
-        }
-        return computeAndStoreBucket(queryHash, canonicalObject, key, bucketStart, bucketEnd,
-                interval, certificate, source, binding);
-    }
-
-    /**
-     * Computes one complete bucket and stores it with its time-to-live. Empty results are stored too (a
-     * cached empty frame is a valid "no data that day" hit); frames above the row cap are not, so a
-     * near-unique GROUP BY keeps being answered by Spark instead of filling the cache tier.
-     */
-    private boolean computeAndStoreBucket(QueryHash queryHash, CanonicalQueryObject canonicalObject, String key,
-                                          long bucketStart, long bucketEnd, CubeInterval interval, String certificate,
-                                          BucketSourceBinding source, Optional<BucketCubeBinding> binding) {
-        Optional<String> generation = cacheBackend.warmingGeneration();
-        String bucketSql = gapQueryRewriter.buildStorageQuery(canonicalObject.physicalSql(),
-                new GapPlan(Optional.empty(), List.of(), Optional.of(new TimeRange(bucketStart, bucketEnd))),
-                configuration.fixedStepSeconds());
-        ResultFrame frame;
-        if (source == null) {
-            frame = queryExecutor.execute(bucketSql);
-        } else {
-            var certified = ((LatestQueryExecutorPort) queryExecutor).executeBucket(bucketSql, source, interval, certificate);
-            if (certified.isEmpty() || exactCube.certificate(source, interval).filter(certificate::equals).isEmpty()) {
-                return false;
-            }
-            frame = certified.get();
-        }
-        boolean decimalComposite = !canonicalObject.metadata().compositeAliases().isEmpty()
-                && frame.columnTypes().containsValue(ColumnType.DECIMAL);
-        if (frame.hasLossyStrings() || decimalComposite || frame.rowCount() > configuration.maximumCachedRows()) {
-            cacheBackend.evict(key);
-            if (coverageIndex != null) coverageIndex.markEvicted(queryHash, configuration.bucketSeconds(), bucketStart);
-            if (LOGGER.isLoggable(java.util.logging.Level.FINE)) {
-                String reason = frame.hasLossyStrings() ? "source string bytes cannot be represented faithfully"
-                        : decimalComposite ? "decimal composite aggregates are not cacheable"
-                        : frame.rowCount() + " rows, above the cache row cap";
-                LOGGER.fine("bucket " + key + " not stored: " + reason);
-            }
-            return false;
-        }
-        if (generation.isPresent()) {
-            boolean stored = binding.isPresent()
-                    ? exactCube.storeWarmBucket(key, frame, configuration.bucketTimeToLive(), generation.get(),
-                        interval, binding.get(), certificate)
-                    : cacheBackend.storeForGeneration(key, frame, configuration.bucketTimeToLive(), generation.get());
-            if (!stored) {
-                throw new ConcurrentModificationException("cache invalidated while the Spark bucket was being computed");
-            }
-        } else {
-            cacheBackend.store(key, frame, configuration.bucketTimeToLive());
-        }
-        if (coverageIndex != null) {
-            coverageIndex.markCached(queryHash, configuration.bucketSeconds(), bucketStart);
-        }
-        return true;
-    }
-
-    private boolean isAlreadyWarmed(String key) {
-        List<Boolean> presence = cacheBackend.existsForKeys(List.of(key));
-        return !presence.isEmpty() && Boolean.TRUE.equals(presence.get(0));
+        long bucketStart = range.startTimestampSeconds();
+        String key = certification.map(bucket -> CacheKeyFactory.buildCertifiedBucketKey(
+                        queryHash, bucketStart, bucketSeconds, bucket.certificate()))
+                .orElseGet(() -> CacheKeyFactory.buildBucketKey(queryHash, bucketStart, bucketSeconds));
+        return new BucketWarmTarget(key, range, certification);
     }
 
     private void ensureWarmWindowWithinLimit(long startSeconds, long endSeconds) {

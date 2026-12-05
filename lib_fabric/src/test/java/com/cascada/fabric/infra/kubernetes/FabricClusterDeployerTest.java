@@ -38,7 +38,7 @@ class FabricClusterDeployerTest {
     }
 
     private ManageClusterLifecycleUseCase lifecycle() {
-        return new ClusterLifecycleService(new ClusterManifestRenderer(), new FabricClusterDeployer(client));
+        return new ClusterLifecycleService(new KubernetesClusterDeployment(new ClusterManifestRenderer(), new FabricClusterDeployer(client)));
     }
 
     @Test

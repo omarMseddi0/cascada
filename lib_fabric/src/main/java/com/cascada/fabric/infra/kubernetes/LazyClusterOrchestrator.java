@@ -1,20 +1,19 @@
-package com.cascada.app.infra.kubernetes;
+package com.cascada.fabric.infra.kubernetes;
 
-import com.cascada.fabric.domain.ports.out.ClusterOrchestratorPort;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 
 /** Query-only startup does not open a Kubernetes control-plane client. */
-public final class LazyClusterOrchestrator implements ClusterOrchestratorPort, AutoCloseable {
-    private final Supplier<? extends ClusterOrchestratorPort> factory;
-    private ClusterOrchestratorPort delegate;
+public final class LazyClusterOrchestrator implements KubernetesControlPlane, AutoCloseable {
+    private final Supplier<? extends KubernetesControlPlane> factory;
+    private KubernetesControlPlane delegate;
 
-    public LazyClusterOrchestrator(Supplier<? extends ClusterOrchestratorPort> factory) {
+    public LazyClusterOrchestrator(Supplier<? extends KubernetesControlPlane> factory) {
         this.factory = Objects.requireNonNull(factory, "factory");
     }
     private boolean closed;
-    private synchronized ClusterOrchestratorPort client() {
+    private synchronized KubernetesControlPlane client() {
         if (closed) throw new IllegalStateException("Cluster orchestrator is closed");
         if (delegate == null) delegate = Objects.requireNonNull(factory.get(), "cluster orchestrator");
         return delegate;

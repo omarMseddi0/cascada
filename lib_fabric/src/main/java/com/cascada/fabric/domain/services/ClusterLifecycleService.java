@@ -1,62 +1,42 @@
 package com.cascada.fabric.domain.services;
 
 import com.cascada.fabric.domain.ports.in.ManageClusterLifecycleUseCase;
-import com.cascada.fabric.domain.ports.out.ClusterManifestRenderingPort;
-import com.cascada.fabric.domain.ports.out.ClusterOrchestratorPort;
+import com.cascada.fabric.domain.ports.out.ClusterDeploymentPort;
 import com.cascada.fabric.domain.models.ClusterValues;
 import java.util.List;
 import java.util.Objects;
 
-/**
- * The cluster lifecycle use case: turn {@link ClusterValues} into manifests through an outbound port,
- * then hand those manifests to whatever can talk to the control plane.
- *
- * <p><b>Why this class exists at all.</b> Before it, {@code FabricClusterDeployer} did both jobs — it
- * rendered manifests <em>and</em> issued Kubernetes calls — so this module had no application layer,
- * and the only way to test "deploy applies the manifests in order" was to stand up a mock API server.
- * Splitting them means:
- * <ul>
- *   <li>the <b>orchestration decisions</b> (stop is a scale-to-zero, not a delete; restart is a rolling
- *       restart so ConfigMaps are re-read) live here, in framework-free code that a plain fake can
- *       verify;</li>
- *   <li>manifest rendering and Kubernetes mechanics live in adapters behind outbound ports.</li>
- * </ul>
- *
- * <p>Note what this class does not import: no Fabric8, no Kubernetes model types, no {@code System}
- * calls. That is the test for whether a class truly belongs in the application layer.
- */
+/** Applies lifecycle rules to the managed cluster. */
 public final class ClusterLifecycleService implements ManageClusterLifecycleUseCase {
 
-    private final ClusterManifestRenderingPort renderer;
-    private final ClusterOrchestratorPort orchestrator;
+    private final ClusterDeploymentPort deployment;
 
-    public ClusterLifecycleService(ClusterManifestRenderingPort renderer, ClusterOrchestratorPort orchestrator) {
-        this.renderer = Objects.requireNonNull(renderer, "renderer");
-        this.orchestrator = Objects.requireNonNull(orchestrator, "orchestrator");
+    public ClusterLifecycleService(ClusterDeploymentPort deployment) {
+        this.deployment = Objects.requireNonNull(deployment, "deployment");
     }
 
     @Override
     public List<String> deploy(ClusterValues values) {
-        return orchestrator.apply(renderer.render(values));
+        return deployment.deploy(values);
     }
 
     @Override
     public void stop(ClusterValues values) {
-        orchestrator.scaleWorkload(values.namespace(), values.driverWorkloadName(), 0);
+        deployment.scaleDriver(values, 0);
     }
 
     @Override
     public void start(ClusterValues values) {
-        orchestrator.scaleWorkload(values.namespace(), values.driverWorkloadName(), 1);
+        deployment.scaleDriver(values, 1);
     }
 
     @Override
     public void restart(ClusterValues values) {
-        orchestrator.restartWorkload(values.namespace(), values.driverWorkloadName());
+        deployment.restartDriver(values);
     }
 
     @Override
     public void delete(ClusterValues values) {
-        orchestrator.delete(renderer.render(values));
+        deployment.remove(values);
     }
 }

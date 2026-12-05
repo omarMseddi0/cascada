@@ -46,7 +46,7 @@ class AppArchitectureTest {
 
     @Test
     void outboundAdaptersDoNotDependOnCompositionOrServices() {
-        noClasses().that().resideInAnyPackage("com.cascada.app.infra.execution..", "com.cascada.app.infra.kubernetes..")
+        noClasses().that().resideInAPackage("com.cascada.app.infra.execution..")
                 .should().dependOnClassesThat().resideInAnyPackage(
                         "com.cascada.app.bootstrap..", "com.cascada.cache.domain.services..",
                         "com.cascada.fabric.infra..", "com.cascada.fabric.domain.services..",

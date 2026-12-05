@@ -1,6 +1,5 @@
 package com.cascada.fabric.infra.manifest;
 
-import com.cascada.fabric.domain.ports.out.ClusterManifestRenderingPort;
 import com.cascada.fabric.domain.models.ClusterValues;
 import java.io.IOException;
 import java.io.InputStream;
@@ -14,10 +13,9 @@ import java.util.stream.Collectors;
 /** Loads the single deployment.yaml source, substitutes settings, and preserves apply order.
  * Spark JSON, Hadoop XML, logging, and executor pod template are embedded in that file.
  */
-public final class ClusterManifestRenderer implements ClusterManifestRenderingPort {
+public final class ClusterManifestRenderer {
 
     /** The single source contains all resources, including embedded configuration files. */
-    @Override
     public List<String> render(ClusterValues values) {
         Objects.requireNonNull(values, "values");
         String combined = fill(load("/fabric/deployment.yaml"), values.placeholders());

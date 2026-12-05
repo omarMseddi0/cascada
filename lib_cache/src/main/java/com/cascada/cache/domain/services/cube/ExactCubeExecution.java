@@ -9,7 +9,7 @@ import java.util.EnumMap;
 import java.util.concurrent.Executor;
 import com.cascada.cache.domain.models.query.ExactCubeTrace;
 import com.cascada.cache.domain.models.query.QueryResult;
-import com.cascada.cache.domain.ports.in.ExecuteCachedQueryUseCase;
+import com.cascada.cache.domain.services.CachedQueryOperations;
 import com.cascada.cache.domain.ports.out.ExactCubeSqlPort;
 import com.cascada.cache.domain.ports.out.ReadExactCubePort;
 import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
@@ -58,7 +58,7 @@ public final class ExactCubeExecution {
     }
 
     public QueryResult execute(String physicalSql, Optional<CanonicalQueryObject> canonical,
-                               ExecuteCachedQueryUseCase ordinary) {
+                               CachedQueryOperations ordinary) {
         canonical.ifPresent(ordinary::observeDemand);
         var recognized = sql.recognize(physicalSql);
         var ordinaryPath = canonical.filter(ordinary::permitsBucketReads).flatMap(query -> sql.ordinarySource(physicalSql));

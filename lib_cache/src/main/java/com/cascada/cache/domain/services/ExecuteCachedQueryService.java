@@ -1,7 +1,6 @@
 package com.cascada.cache.domain.services;
 
-import com.cascada.cache.domain.ports.in.ExecuteCachedQueryUseCase;
-import com.cascada.cache.domain.ports.in.WarmCacheUseCase;
+import com.cascada.cache.domain.ports.in.RecordQueryDemandUseCase;
 import com.cascada.cache.domain.ports.out.QueryExecutorPort;
 import com.cascada.cache.domain.models.query.QueryResult;
 import com.cascada.cache.domain.models.query.ExactCubeTrace;
@@ -18,7 +17,7 @@ import java.util.function.BooleanSupplier;
 import java.util.logging.Logger;
 
 /** Applies cache eligibility rules, records warming demand, and runs the physical query. */
-public final class ExecuteCachedQueryService implements ExecuteCachedQueryUseCase {
+public final class ExecuteCachedQueryService implements CachedQueryOperations {
 
     private static final Logger LOGGER = Logger.getLogger(ExecuteCachedQueryService.class.getName());
     private final SafetyRuleRegistry safetyRuleRegistry;
@@ -26,7 +25,7 @@ public final class ExecuteCachedQueryService implements ExecuteCachedQueryUseCas
     private final QueryHashGenerator queryHashGenerator;
     private final CacheExecutionEngine cacheExecutionEngine;
     private final QueryExecutorPort queryExecutor;
-    private final Optional<WarmCacheUseCase> warmer;
+    private final Optional<RecordQueryDemandUseCase> warmingDemand;
 
     public ExecuteCachedQueryService(SafetyRuleRegistry safetyRuleRegistry, CacheConfiguration cacheConfiguration,
                                      QueryHashGenerator queryHashGenerator,
@@ -38,13 +37,13 @@ public final class ExecuteCachedQueryService implements ExecuteCachedQueryUseCas
     public ExecuteCachedQueryService(SafetyRuleRegistry safetyRuleRegistry, CacheConfiguration cacheConfiguration,
                                      QueryHashGenerator queryHashGenerator,
                                      CacheExecutionEngine cacheExecutionEngine,
-                                     QueryExecutorPort queryExecutor, WarmCacheUseCase warmer) {
+                                     QueryExecutorPort queryExecutor, RecordQueryDemandUseCase warmingDemand) {
         this.safetyRuleRegistry = safetyRuleRegistry;
         this.cacheConfiguration = cacheConfiguration;
         this.queryHashGenerator = queryHashGenerator;
         this.cacheExecutionEngine = cacheExecutionEngine;
         this.queryExecutor = queryExecutor;
-        this.warmer = Optional.ofNullable(warmer);
+        this.warmingDemand = Optional.ofNullable(warmingDemand);
     }
 
     @Override
@@ -71,13 +70,6 @@ public final class ExecuteCachedQueryService implements ExecuteCachedQueryUseCas
             return new QueryResult(queryExecutor.execute(query.originalPhysicalSql()), false);
         }
         return cacheExecutionEngine.executeResult(query, queryHash(query), source);
-    }
-
-    @Override
-    public Optional<QueryResult> tryReadComplete(CanonicalQueryObject canonicalObject) {
-        var answer = tryReadComplete(canonicalObject, null);
-        if (answer.isPresent()) observeDemand(canonicalObject);
-        return answer;
     }
 
     @Override
@@ -113,9 +105,9 @@ public final class ExecuteCachedQueryService implements ExecuteCachedQueryUseCas
     }
 
     private void recordForWarming(QueryHash queryHash, CanonicalQueryObject canonicalObject) {
-        if (warmer.isEmpty()) return;
+        if (warmingDemand.isEmpty()) return;
         try {
-            warmer.orElseThrow().recordQuery(queryHash, canonicalObject);
+            warmingDemand.orElseThrow().recordQuery(queryHash, canonicalObject);
         } catch (RuntimeException observationFailure) {
             // Warming demand is advisory, so a popularity outage cannot break query service.
             LOGGER.warning("could not record warming observation for query hash " + queryHash + " ("

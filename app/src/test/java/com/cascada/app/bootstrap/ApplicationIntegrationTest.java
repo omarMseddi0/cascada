@@ -77,6 +77,15 @@ class ApplicationIntegrationTest {
             ManagedChannel channel = ManagedChannelBuilder.forAddress("localhost", runtime.grpcPort()).usePlaintext().build();
             try {
                 var cache = CacheServiceGrpc.newBlockingStub(channel).withDeadlineAfter(5, TimeUnit.SECONDS);
+                var reversedWindow = post(client, runtime.httpPort(), "/cache/warm",
+                        "{\"start\":86399,\"end\":0,\"forceOverwrite\":true}");
+                assertThat(reversedWindow.statusCode()).isEqualTo(400);
+                assertThat(JSON.readTree(reversedWindow.body()).get("error").asText()).isEqualTo("start must be <= end");
+                assertThatThrownBy(() -> cache.warmCache(WarmCacheRequest.getDefaultInstance()))
+                        .isInstanceOfSatisfying(StatusRuntimeException.class, failure -> {
+                            assertThat(failure.getStatus().getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+                            assertThat(failure.getStatus().getDescription()).isEqualTo("start and end are required");
+                        });
                 assertThat(cache.measureCache(EmptyRequest.getDefaultInstance()).getBucketCount()).isEqualTo(1);
                 var badPrefix = post(client, runtime.httpPort(), "/cache/flush", "{\"prefix\":\"other:\"}");
                 assertThat(badPrefix.statusCode()).isEqualTo(400);

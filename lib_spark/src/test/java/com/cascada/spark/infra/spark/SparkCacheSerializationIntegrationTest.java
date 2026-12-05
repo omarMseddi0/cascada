@@ -2,7 +2,7 @@ package com.cascada.spark.infra.spark;
 
 import com.cascada.cache.infra.serialization.ArrowResultFrameSerializer;
 import com.cascada.cache.infra.serialization.PortableFrameSerializer;
-import com.cascada.cache.domain.ports.out.CacheValueSerializerPort;
+import com.cascada.cache.infra.serialization.CacheFrameCodec;
 import java.util.List;
 import org.apache.spark.sql.SparkSession;
 import org.junit.jupiter.api.Test;
@@ -38,7 +38,7 @@ class SparkCacheSerializationIntegrationTest {
             assertThat(frame.longAt(0,frame.columnIndex("l"))).isEqualTo(9_007_199_254_740_993L);
             assertThat(frame.isNullAt(0,frame.columnIndex("s"))).isTrue();
             assertThat(frame.isNullAt(999_999,frame.columnIndex("nil"))).isTrue();
-            for (CacheValueSerializerPort codec : List.of(new PortableFrameSerializer(),new ArrowResultFrameSerializer())) {
+            for (CacheFrameCodec codec : List.of(new PortableFrameSerializer(),new ArrowResultFrameSerializer())) {
                 byte[] blob = codec.serialize(frame);
                 var decoded = codec.deserialize(blob);
                 assertThat(decoded.columnNames()).isEqualTo(frame.columnNames());

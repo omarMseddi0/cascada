@@ -5,7 +5,7 @@ import com.cascada.cache.domain.models.cancellation.QueryCancellation;
 import com.cascada.cache.domain.models.cancellation.QueryExecutionScope;
 import com.cascada.cache.domain.models.cancellation.CancellationRegistration;
 import com.cascada.cache.domain.ports.out.CacheBackendPort;
-import com.cascada.cache.domain.ports.out.CacheValueSerializerPort;
+import com.cascada.cache.infra.serialization.CacheFrameCodec;
 import com.cascada.cache.domain.ports.out.ExactCubeStorePort;
 import com.cascada.cache.domain.models.admin.CacheScope;
 import com.cascada.cache.domain.models.admin.CacheSizeReport;
@@ -51,7 +51,7 @@ import java.util.logging.Logger;
  * {@code EXISTS} for sub-millisecond gap analysis, then a bulk {@code MGET} of the present buckets.
  *
  * <p>Binary blobs are stored under a {@link ByteArrayCodec}. Frames are serialized through the injected
- * {@link CacheValueSerializerPort}.
+ * {@link CacheFrameCodec}.
  */
 public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCloseable {
 
@@ -71,12 +71,12 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
 
     private final RedisClient redisClient;
     private final StatefulRedisConnection<byte[], byte[]> connection;
-    private final CacheValueSerializerPort serializer;
+    private final CacheFrameCodec serializer;
     private final Duration commandTimeout;
     private final Executor decodeExecutor;
     private final OrderedFrameDecodePipeline decodePipeline;
 
-    public ValkeyCacheBackendAdapter(String redisUniformResourceIdentifier, CacheValueSerializerPort serializer) {
+    public ValkeyCacheBackendAdapter(String redisUniformResourceIdentifier, CacheFrameCodec serializer) {
         this(redisUniformResourceIdentifier, serializer, Runnable::run, 1, Long.MAX_VALUE);
     }
 
@@ -86,7 +86,7 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
      * limits each visit by both decoded-frame count and the envelope's estimated IPC byte size. The byte
      * estimate does not bound heap expansion for strings, decimals, Arrow vectors, or {@link ResultFrame}.
      */
-    public ValkeyCacheBackendAdapter(String redisUniformResourceIdentifier, CacheValueSerializerPort serializer,
+    public ValkeyCacheBackendAdapter(String redisUniformResourceIdentifier, CacheFrameCodec serializer,
                                      Executor decodeExecutor, int maximumInflightDecodedFrames,
                                      long maximumInflightDecodedIpcBytes) {
         java.util.Objects.requireNonNull(serializer, "serializer");
@@ -123,17 +123,17 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
      * connection from {@link #close()}, but does not own or shut down a client.
      */
     ValkeyCacheBackendAdapter(StatefulRedisConnection<byte[], byte[]> connection,
-                              CacheValueSerializerPort serializer) {
+                              CacheFrameCodec serializer) {
         this(connection, serializer, COMMAND_TIMEOUT, Runnable::run, 1, Long.MAX_VALUE);
     }
 
     ValkeyCacheBackendAdapter(StatefulRedisConnection<byte[], byte[]> connection,
-                              CacheValueSerializerPort serializer, Duration commandTimeout) {
+                              CacheFrameCodec serializer, Duration commandTimeout) {
         this(connection, serializer, commandTimeout, Runnable::run, 1, Long.MAX_VALUE);
     }
 
     ValkeyCacheBackendAdapter(StatefulRedisConnection<byte[], byte[]> connection,
-                              CacheValueSerializerPort serializer, Duration commandTimeout,
+                              CacheFrameCodec serializer, Duration commandTimeout,
                               Executor decodeExecutor, int maximumInflightDecodedFrames,
                               long maximumInflightDecodedIpcBytes) {
         this.redisClient = null;

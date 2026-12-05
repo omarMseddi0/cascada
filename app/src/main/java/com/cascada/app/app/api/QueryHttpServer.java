@@ -1,6 +1,7 @@
 package com.cascada.app.app.api;
 
 import com.cascada.app.app.models.api.ParquetResult;
+import com.cascada.app.app.models.api.WarmWindowResponse;
 import com.cascada.app.app.concurrent.RequestExecutor;
 import com.cascada.app.app.models.ServerSettings;
 import com.cascada.app.app.models.api.ApiFailure;
@@ -11,6 +12,7 @@ import com.cascada.cache.domain.ports.in.ExecuteLogicalQueryUseCase;
 import com.cascada.cache.domain.ports.in.FlushCacheUseCase;
 import com.cascada.cache.domain.ports.in.MeasureCacheSizeUseCase;
 import com.cascada.cache.domain.ports.in.WarmCacheUseCase;
+import com.cascada.cache.domain.models.warming.WarmWindowRequest;
 import com.cascada.fabric.domain.models.ClusterChange;
 import com.cascada.fabric.domain.ports.in.ChangeClusterUseCase;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -68,8 +70,10 @@ public final class QueryHttpServer implements AutoCloseable {
         });
         route("/cache/warm", "POST", exchange -> {
             JsonNode request = readRequest(exchange);
-            json(exchange, CacheAdministrationRequests.warm(warm, requiredTimestamp(request, "start"),
-                    requiredTimestamp(request, "end"), request.path("forceOverwrite").asBoolean(false)));
+            var command = new WarmWindowRequest(requiredTimestamp(request, "start"),
+                    requiredTimestamp(request, "end"), request.path("forceOverwrite").asBoolean(false));
+            var report = warm.warmRequestedWindow(command);
+            json(exchange, new WarmWindowResponse(report.patternsWarmed(), report.bucketsWarmed(), report.bucketsSkipped()));
         });
     }
 

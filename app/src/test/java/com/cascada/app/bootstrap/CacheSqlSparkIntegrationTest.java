@@ -1,5 +1,6 @@
 package com.cascada.app.bootstrap;
 
+import com.cascada.cache.domain.models.warming.WarmWindowRequest;
 import com.cascada.app.infra.configs.*;
 import com.cascada.app.infra.configs.models.ApplicationSettings;
 import com.cascada.app.infra.configs.models.EngineSettings;
@@ -55,9 +56,9 @@ class CacheSqlSparkIntegrationTest {
                 for (String sql : queries) {
                     ResultFrame expected = spark.execute(sql);
                     equalFrames(engine.executeLogicalQueryUseCase().query(sql).frame(), expected);
-                    engine.warmCacheUseCase().warmCycle(0, 86399, false);
+                    engine.warmCacheUseCase().warmRequestedWindow(new WarmWindowRequest(0, 86399, false));
                     equalFrames(engine.executeLogicalQueryUseCase().query(sql).frame(), expected);
-                    engine.warmCacheUseCase().warmCycle(86400, 172799, false);
+                    engine.warmCacheUseCase().warmRequestedWindow(new WarmWindowRequest(86400, 172799, false));
                     equalFrames(engine.executeLogicalQueryUseCase().query(sql).frame(), expected);
                 }
             }

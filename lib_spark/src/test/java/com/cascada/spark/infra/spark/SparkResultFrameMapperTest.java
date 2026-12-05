@@ -2,7 +2,7 @@ package com.cascada.spark.infra.spark;
 
 import com.cascada.cache.infra.serialization.ArrowResultFrameSerializer;
 import com.cascada.cache.infra.serialization.PortableFrameSerializer;
-import com.cascada.cache.domain.ports.out.CacheValueSerializerPort;
+import com.cascada.cache.infra.serialization.CacheFrameCodec;
 import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import java.math.BigDecimal;
@@ -94,7 +94,7 @@ class SparkResultFrameMapperTest {
         }
 
         // Exercise the actual Spark Row -> typed frame -> migrated cache codec boundary.
-        for (var codec : java.util.List.<com.cascada.cache.domain.ports.out.CacheValueSerializerPort>of(
+        for (var codec : java.util.List.<com.cascada.cache.infra.serialization.CacheFrameCodec>of(
                 new com.cascada.cache.infra.serialization.PortableFrameSerializer(),
                 new com.cascada.cache.infra.serialization.ArrowResultFrameSerializer())) {
             ResultFrame restored = codec.deserialize(codec.serialize(frame));

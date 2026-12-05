@@ -1,11 +1,10 @@
 package com.cascada.cache.infra.serialization;
 
-import com.cascada.cache.domain.ports.out.CacheValueSerializerPort;
 import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.FrameColumnReader;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.frame.ResultFrameBuilder;
-import com.cascada.cache.domain.exceptions.CacheSerializationException;
+import com.cascada.cache.infra.exceptions.CacheSerializationException;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -30,7 +29,7 @@ import org.apache.arrow.vector.types.pojo.Schema;
 
 /**
  * The language-neutral production cache serializer: encodes a {@link ResultFrame} as **Apache Arrow IPC
- * (streaming format)** then zstd-compresses at a configurable level, behind the same {@link CacheValueSerializerPort}
+ * (streaming format)** then zstd-compresses at a configurable level, behind the same {@link CacheFrameCodec}
  * as {@link PortableFrameSerializer}. This is the adapter the port's contract has always named (plan
  * §8.16, HARNESS §B.5.5): Arrow is columnar and cross-language, so a bucket written here can be read by
  * Python (pyarrow), Spark, or DuckDB without a bespoke codec — which is what makes the in-process DuckDB
@@ -47,7 +46,7 @@ import org.apache.arrow.vector.types.pojo.Schema;
  * {@code try-with-resources}, so there is no native-memory leak across the millions of bucket
  * (de)serializations a warm cache performs.
  */
-public final class ArrowResultFrameSerializer implements CacheValueSerializerPort {
+public final class ArrowResultFrameSerializer implements CacheFrameCodec {
 
     public static final int DEFAULT_COMPRESSION_LEVEL = ZstdFrameEnvelope.DEFAULT_COMPRESSION_LEVEL;
 

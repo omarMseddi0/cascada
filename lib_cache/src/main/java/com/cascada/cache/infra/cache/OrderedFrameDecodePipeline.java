@@ -1,7 +1,7 @@
 package com.cascada.cache.infra.cache;
 
 import com.cascada.cache.domain.models.frame.ResultFrame;
-import com.cascada.cache.domain.exceptions.CacheSerializationException;
+import com.cascada.cache.infra.exceptions.CacheSerializationException;
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;

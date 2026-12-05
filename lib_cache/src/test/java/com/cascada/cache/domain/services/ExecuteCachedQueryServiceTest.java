@@ -2,9 +2,8 @@ package com.cascada.cache.domain.services;
 
 import com.cascada.cache.infra.serialization.PortableFrameSerializer;
 import com.cascada.cache.domain.models.query.QueryResult;
-import com.cascada.cache.domain.models.warming.WarmingReport;
 import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
-import com.cascada.cache.domain.ports.in.WarmCacheUseCase;
+import com.cascada.cache.domain.ports.in.RecordQueryDemandUseCase;
 import com.cascada.cache.domain.ports.out.QueryExecutorPort;
 import com.cascada.cache.domain.services.hashing.QueryHashGenerator;
 import com.cascada.cache.domain.services.safety.SafetyRule;
@@ -117,20 +116,11 @@ class ExecuteCachedQueryServiceTest {
         CacheExecutionEngine engine = new CacheExecutionEngine(
                 valkey.cache(serializer), spark,
                 (physicalSql, gapPlan) -> "GAP_SQL", CacheExecutionConfiguration.defaults());
-        WarmCacheUseCase unavailableWarmer = new WarmCacheUseCase() {
-            @Override public void recordQuery(com.cascada.identity.domain.models.QueryHash hash,
-                                              CanonicalQueryObject canonicalObject) {
-                throw new IllegalStateException("warming tracker unavailable");
-            }
-            @Override public WarmingReport warmCycle(long start, long end, boolean forceOverwrite) {
-                return new WarmingReport(0, 0, 0);
-            }
-            @Override public WarmingReport warmLookbackWindow(long nowSeconds, java.time.Duration lookback) {
-                return new WarmingReport(0, 0, 0);
-            }
+        RecordQueryDemandUseCase unavailableDemand = (hash, query) -> {
+            throw new IllegalStateException("warming tracker unavailable");
         };
         ExecuteCachedQueryService service = new ExecuteCachedQueryService(neverBypass,
-                CacheConfiguration.defaults(), new QueryHashGenerator(), engine, spark, unavailableWarmer);
+                CacheConfiguration.defaults(), new QueryHashGenerator(), engine, spark, unavailableDemand);
 
         QueryResult result = service.execute(canonical());
 

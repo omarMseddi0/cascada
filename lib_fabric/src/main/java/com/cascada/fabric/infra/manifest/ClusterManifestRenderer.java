@@ -18,7 +18,7 @@ public final class ClusterManifestRenderer {
     /** The single source contains all resources, including embedded configuration files. */
     public List<String> render(ClusterValues values) {
         Objects.requireNonNull(values, "values");
-        String combined = fill(load("/fabric/deployment.yaml"), values.placeholders());
+        String combined = fill(load("/fabric/deployment.yaml"), ClusterManifestValues.from(values));
         if (combined.contains("${")) throw new IllegalStateException("unresolved Fabric placeholder");
         return java.util.Arrays.stream(combined.split("(?m)^---\\s*$"))
                 .filter(document -> !document.isBlank()).map(String::stripLeading).toList();

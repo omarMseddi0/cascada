@@ -3,6 +3,7 @@ package com.cascada.app.bootstrap;
 import com.cascada.cache.domain.models.cube.CubeColumnType;
 import com.cascada.cache.infra.cache.ValkeyCacheBackendAdapter;
 import com.cascada.cache.domain.ports.out.ExactCubeStorePort;
+import com.cascada.cache.domain.services.CachedQueryOperations;
 import com.cascada.cache.domain.services.ExecuteLogicalQueryService;
 import com.cascada.cache.domain.services.cube.ExactCubeExecution;
 import com.cascada.cache.domain.services.cube.BucketSourceResolver;
@@ -508,8 +509,8 @@ class ExactCubeDifferentialIntegrationTest {
             // Verify the ordinary warmer writes the fifteen most recent days for the same query hash.
             var canonical = canonicalize(query);
             var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
-            var warmer = factory.warmCacheUseCase();
-            warmer.recordQuery(hash, canonical);
+            var warmer = factory.warmRecentBucketsUseCase();
+            factory.recordQueryDemandUseCase().recordQuery(hash, canonical);
             assertThat(warmer.warmLookbackWindow(30 * DAY, Duration.ofDays(15)).bucketsWarmed()).isEqualTo(15);
             var sameQueryKeys = certifiedKeys(hash, 15, 30, DAY, SCOPE);
             factory.cacheBackendForShutdown().visitKeys(sameQueryKeys, (index, bucket) ->
@@ -605,7 +606,7 @@ class ExactCubeDifferentialIntegrationTest {
                     CacheExecutionConfiguration.defaults().mergeWorkerCount(), workers);
             var entry = new ExecuteLogicalQueryService(
                     new LogicalToPhysicalSqlTranslator(300, catalog), new CalciteCanonicalObjectFactory(),
-                    factory.executeCachedQueryUseCase(), tracked, exact);
+                    (CachedQueryOperations) factory.executeCachedQueryUseCase(), tracked, exact, null);
             tracked.calls.clear();
             var requests = new ArrayList<CompletableFuture<QueryResult>>();
             for (String sql : queries) {
@@ -809,8 +810,8 @@ class ExactCubeDifferentialIntegrationTest {
             var canonical = canonicalize(producer);
             var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
 
-            var warmer = factory.warmCacheUseCase();
-            warmer.recordQuery(hash, canonical);
+            var warmer = factory.warmRecentBucketsUseCase();
+            factory.recordQueryDemandUseCase().recordQuery(hash, canonical);
             long checksBefore = tracked.sourceChecks.sum();
             tracked.beforeExecute.set(() -> appendLiveHourRows(hour + 180));
             assertThat(warmer.warmLookbackWindow(hour + 180, Duration.ofHours(1)).bucketsWarmed()).isEqualTo(1);
@@ -830,7 +831,7 @@ class ExactCubeDifferentialIntegrationTest {
                 assertThat(tracked.calls).isEmpty();
             }
 
-            warmer.recordQuery(hash, canonical);
+            factory.recordQueryDemandUseCase().recordQuery(hash, canonical);
             tracked.calls.clear();
             var repeat = warmer.warmLookbackWindow(hour + 540, Duration.ofHours(1));
             assertThat(repeat.bucketsWarmed()).isEqualTo(1);

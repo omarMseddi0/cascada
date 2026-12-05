@@ -7,7 +7,10 @@ import com.cascada.cache.domain.models.warming.CertifiedWarmBucket;
 import com.cascada.cache.domain.models.warming.ResolvedWarmingQuery;
 import com.cascada.cache.domain.models.config.WarmingConfiguration;
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
+import com.cascada.cache.domain.models.warming.WarmWindowRequest;
+import com.cascada.cache.domain.ports.in.RecordQueryDemandUseCase;
 import com.cascada.cache.domain.ports.in.WarmCacheUseCase;
+import com.cascada.cache.domain.ports.in.WarmRecentBucketsUseCase;
 import com.cascada.cache.domain.ports.out.BucketCachePort;
 import com.cascada.cache.domain.ports.out.CacheAdministrationPort;
 import com.cascada.cache.domain.ports.out.CoverageIndexPort;
@@ -63,7 +66,7 @@ import java.util.logging.Logger;
  *       canonical objects from persisted SQL after a restart.</li>
  * </ul>
  */
-public final class WarmingOrchestrator implements WarmCacheUseCase {
+public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBucketsUseCase, RecordQueryDemandUseCase {
 
     private static final long SECONDS_PER_DAY = com.cascada.cache.domain.models.time.CacheTimeConstants.SECONDS_PER_DAY;
 
@@ -281,11 +284,15 @@ public final class WarmingOrchestrator implements WarmCacheUseCase {
         if (cubeCatalog != null) cubeCatalog.clear();
     }
 
+    @Override
+    public WarmingReport warmRequestedWindow(WarmWindowRequest request) {
+        return warmCycle(request.startTimestampSeconds(), request.endTimestampSeconds(), request.forceOverwrite());
+    }
+
     /**
      * One warming cycle over {@code [warmStartTs, warmEndTs]} — Layer 1 then Layer 2, de-duplicated. The
      * window is clamped to buckets that have finished, whatever end the caller asked for.
      */
-    @Override
     public synchronized WarmingReport warmCycle(long warmStartTimestampSeconds, long requestedWarmEndTimestampSeconds,
                                    boolean forceOverwrite) {
         return warmCycle(warmStartTimestampSeconds, requestedWarmEndTimestampSeconds, forceOverwrite, null);

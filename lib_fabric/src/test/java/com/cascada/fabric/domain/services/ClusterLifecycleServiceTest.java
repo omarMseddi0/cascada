@@ -2,6 +2,7 @@ package com.cascada.fabric.domain.services;
 
 import com.cascada.fabric.domain.models.ClusterValues;
 import com.cascada.fabric.domain.ports.out.ClusterDeploymentPort;
+import com.cascada.sparkconfig.domain.services.SparkConfigurationDeriver;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -13,7 +14,7 @@ class ClusterLifecycleServiceTest {
     @Test
     void appliesLifecycleRulesToTheSelectedCluster() {
         List<String> operations = new ArrayList<>();
-        var cluster = new ClusterValues(Map.of("namespace", "default", "driverWorkloadName", "cascada-driver-copy1"));
+        var cluster = new ClusterSettingsService(new SparkConfigurationDeriver()::deriveMemorySplit).prepareClusterSettings(Map.of());
         var deployment = new ClusterDeploymentPort() {
             @Override public List<String> deploy(ClusterValues value) {
                 assertThat(value).isSameAs(cluster);

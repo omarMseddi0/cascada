@@ -12,10 +12,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ClusterManifestRendererTest {
 
     @Test
+    void mapsReleaseIdentityToTheManifestResources() {
+        var cluster = values(Map.of("CASCADA_RELEASE_NAME", "rel", "CASCADA_COPY_SUFFIX", "c2", "CASCADA_NAMESPACE", "ns"));
+        var placeholders = ClusterManifestValues.from(cluster);
+        assertThat(placeholders).containsEntry("serviceAccountName", "rel-spark-c2")
+                .containsEntry("driverHost", "rel-spark-driver-c2.ns.svc.cluster.local")
+                .containsEntry("roleName", "rel-namespace-role-c2")
+                .containsEntry("podNamePrefix", "rel-exec-c2");
+    }
+
+    @Test
     void rejectsDocumentJsonAndXmlInjectionInPlaceholderValues() {
         for (String attack : List.of("safe\n---\nkind: Pod", "x\",\"spark.plugins\":\"evil", "/tmp/# comment", "hdfs://x</value><property>")) {
             org.assertj.core.api.Assertions.assertThatThrownBy(
-                    () -> renderer.render(new ClusterValues(Map.of("namespace", attack))))
+                    () -> renderer.render(values(Map.of("CASCADA_NAMESPACE", attack))))
                     .isInstanceOf(IllegalArgumentException.class);
         }
         org.assertj.core.api.Assertions.assertThatThrownBy(

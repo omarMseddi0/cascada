@@ -3,7 +3,7 @@ package com.cascada.cache.infra.serialization;
 import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.frame.ResultFrameBuilder;
-import com.cascada.cache.domain.exceptions.CacheSerializationException;
+import com.cascada.cache.infra.exceptions.CacheSerializationException;
 import com.github.luben.zstd.Zstd;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;

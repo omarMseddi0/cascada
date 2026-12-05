@@ -19,6 +19,7 @@ public final class ExecuteLogicalQueryService implements ExecuteLogicalQueryUseC
     private final LogicalSqlTranslatorPort translator;
     private final SqlCanonicalizerPort canonicalizer;
     private final ExecuteCachedQueryUseCase executeCachedQuery;
+    private final Optional<CachedQueryOperations> cachedQueryOperations;
     private final QueryExecutorPort executor;
     private final Optional<ExactCubeExecution> exactCube;
     private final Optional<BucketSourceResolver> bucketSources;
@@ -27,21 +28,24 @@ public final class ExecuteLogicalQueryService implements ExecuteLogicalQueryUseC
                                      SqlCanonicalizerPort canonicalizer,
                                      ExecuteCachedQueryUseCase executeCachedQuery,
                                      QueryExecutorPort executor) {
-        this(translator, canonicalizer, executeCachedQuery, executor, null);
+        this(translator, canonicalizer, executeCachedQuery, null, executor, null, null);
     }
 
     public ExecuteLogicalQueryService(LogicalSqlTranslatorPort translator,
                                      SqlCanonicalizerPort canonicalizer,
-                                     ExecuteCachedQueryUseCase executeCachedQuery,
-                                     QueryExecutorPort executor, ExactCubeExecution exactCube) {
-        this(translator, canonicalizer, executeCachedQuery, executor, exactCube, null);
-    }
-
-    public ExecuteLogicalQueryService(LogicalSqlTranslatorPort translator,
-                                     SqlCanonicalizerPort canonicalizer,
-                                     ExecuteCachedQueryUseCase executeCachedQuery,
+                                     CachedQueryOperations cachedQueries,
                                      QueryExecutorPort executor, ExactCubeExecution exactCube,
                                      BucketSourceResolver bucketSources) {
+        this(translator, canonicalizer, cachedQueries, cachedQueries, executor, exactCube, bucketSources);
+    }
+
+    private ExecuteLogicalQueryService(LogicalSqlTranslatorPort translator,
+                                      SqlCanonicalizerPort canonicalizer,
+                                      ExecuteCachedQueryUseCase executeCachedQuery,
+                                      CachedQueryOperations cachedQueryOperations,
+                                      QueryExecutorPort executor, ExactCubeExecution exactCube,
+                                      BucketSourceResolver bucketSources) {
+        this.cachedQueryOperations = Optional.ofNullable(cachedQueryOperations);
         this.exactCube = Optional.ofNullable(exactCube);
         this.bucketSources = Optional.ofNullable(bucketSources);
         this.executor = Objects.requireNonNull(executor, "executor");
@@ -55,7 +59,7 @@ public final class ExecuteLogicalQueryService implements ExecuteLogicalQueryUseC
         String physicalSql = translator.translateToPhysicalSql(logicalSql);
         var canonical = canonicalize(physicalSql);
         if (exactCube.isPresent()) {
-            return exactCube.orElseThrow().execute(physicalSql, canonical, executeCachedQuery);
+            return exactCube.orElseThrow().execute(physicalSql, canonical, cachedQueryOperations.orElseThrow());
         }
         return executeOrdinaryQuery(physicalSql, canonical);
     }
@@ -70,7 +74,7 @@ public final class ExecuteLogicalQueryService implements ExecuteLogicalQueryUseC
 
     private QueryResult executeOrdinaryQuery(String physicalSql, Optional<CanonicalQueryObject> canonical) {
         return canonical.map(query -> bucketSources.isEmpty() ? executeCachedQuery.execute(query)
-                : executeCachedQuery.executeWithReuseCheck(query,
+                : cachedQueryOperations.orElseThrow().executeWithReuseCheck(query,
                         () -> !bucketSources.orElseThrow().hasNonIntegralTime(physicalSql)))
                 .orElseGet(() -> new QueryResult(executor.execute(physicalSql), false));
     }

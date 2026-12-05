@@ -2,7 +2,7 @@ package com.cascada.cache.fixture;
 
 import com.cascada.cache.infra.cache.ValkeyCacheBackendAdapter;
 import com.cascada.cache.infra.tracking.ValkeyQueryPopularityAdapter;
-import com.cascada.cache.domain.ports.out.CacheValueSerializerPort;
+import com.cascada.cache.infra.serialization.CacheFrameCodec;
 import com.cascada.cache.domain.models.key.CacheKeyConstants;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -29,7 +29,7 @@ public final class ValkeyTestDatabase implements BeforeEachCallback, AfterEachCa
         return System.getenv(ENVIRONMENT_VARIABLE);
     }
 
-    public ValkeyCacheBackendAdapter cache(CacheValueSerializerPort serializer) {
+    public ValkeyCacheBackendAdapter cache(CacheFrameCodec serializer) {
         var adapter = new ValkeyCacheBackendAdapter(uri(), serializer);
         adapters.add(adapter);
         return adapter;

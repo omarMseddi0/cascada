@@ -16,6 +16,8 @@ import com.cascada.cache.domain.ports.in.ExecuteLogicalQueryUseCase;
 import com.cascada.cache.domain.ports.in.FlushCacheUseCase;
 import com.cascada.cache.domain.ports.in.MeasureCacheSizeUseCase;
 import com.cascada.cache.domain.ports.in.WarmCacheUseCase;
+import com.cascada.cache.domain.ports.in.WarmRecentBucketsUseCase;
+import com.cascada.cache.domain.ports.in.RecordQueryDemandUseCase;
 import com.cascada.cache.domain.ports.out.CacheBackendPort;
 import com.cascada.cache.domain.ports.out.CoverageIndexPort;
 import com.cascada.cache.domain.ports.out.GapQueryRewriterPort;
@@ -72,7 +74,7 @@ public final class CascadaEngineFactory implements AutoCloseable {
     private final TableCatalog tableCatalog;
     private final CubeShapeCatalog cubeCatalog;
     private final WarmingOrchestrator warmingOrchestrator;
-    private final ExecuteCachedQueryUseCase cachedQueryUseCase;
+    private final ExecuteCachedQueryService cachedQueryUseCase;
     private final ExecuteLogicalQueryUseCase logicalQueryUseCase;
     private final CacheAdministrationService administrationService;
     private final ExecutorService cacheTasks;
@@ -292,6 +294,14 @@ public final class CascadaEngineFactory implements AutoCloseable {
 
     /** Shared warmer records queries during this factory's lifetime. Scheduling is owned by callers. */
     public WarmCacheUseCase warmCacheUseCase() {
+        return warmingOrchestrator;
+    }
+
+    public WarmRecentBucketsUseCase warmRecentBucketsUseCase() {
+        return warmingOrchestrator;
+    }
+
+    public RecordQueryDemandUseCase recordQueryDemandUseCase() {
         return warmingOrchestrator;
     }
 

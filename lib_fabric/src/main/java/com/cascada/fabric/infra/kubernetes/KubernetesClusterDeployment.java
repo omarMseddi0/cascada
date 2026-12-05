@@ -28,11 +28,11 @@ public final class KubernetesClusterDeployment implements ClusterDeploymentPort 
 
     @Override
     public void scaleDriver(ClusterValues cluster, int replicas) {
-        controlPlane.scaleWorkload(cluster.namespace(), cluster.driverWorkloadName(), replicas);
+        controlPlane.scaleWorkload(cluster.identity().namespace(), cluster.identity().driverWorkloadName(), replicas);
     }
 
     @Override
     public void restartDriver(ClusterValues cluster) {
-        controlPlane.restartWorkload(cluster.namespace(), cluster.driverWorkloadName());
+        controlPlane.restartWorkload(cluster.identity().namespace(), cluster.identity().driverWorkloadName());
     }
 }

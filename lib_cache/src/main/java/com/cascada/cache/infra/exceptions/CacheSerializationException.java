@@ -1,4 +1,4 @@
-package com.cascada.cache.domain.exceptions;
+package com.cascada.cache.infra.exceptions;
 
 public class CacheSerializationException extends RuntimeException {
     public CacheSerializationException(String message, Throwable cause) {

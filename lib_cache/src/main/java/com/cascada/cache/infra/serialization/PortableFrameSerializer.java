@@ -1,11 +1,10 @@
 package com.cascada.cache.infra.serialization;
 
-import com.cascada.cache.domain.ports.out.CacheValueSerializerPort;
 import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.FrameColumnReader;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.frame.ResultFrameBuilder;
-import com.cascada.cache.domain.exceptions.CacheSerializationException;
+import com.cascada.cache.infra.exceptions.CacheSerializationException;
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -17,12 +16,12 @@ import java.util.List;
  * Apache Arrow's JDK-module requirements. It can be injected into environments that cannot open
  * {@code java.base/java.nio}. The app explicitly uses the Arrow IPC serializer
  * ({@link ArrowResultFrameSerializer}) is the language-neutral production alternative behind the same
- * {@link CacheValueSerializerPort}.
+ * {@link CacheFrameCodec}.
  *
  * <p>Blob layout: {@code [4-byte big-endian uncompressed length][zstd frame]}. A corrupt blob
  * raises {@link CacheSerializationException}, mirroring the Python {@code RuntimeError} semantics.
  */
-public final class PortableFrameSerializer implements CacheValueSerializerPort {
+public final class PortableFrameSerializer implements CacheFrameCodec {
 
     public static final int DEFAULT_COMPRESSION_LEVEL = ZstdFrameEnvelope.DEFAULT_COMPRESSION_LEVEL;
     private static final int UTF8_FORMAT = -1;

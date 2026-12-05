@@ -2,6 +2,7 @@ package com.cascada.app.app.models.api;
 
 import com.cascada.app.app.exceptions.InvalidRequestException;
 import com.cascada.cache.domain.exceptions.InvalidCachePrefixException;
+import com.cascada.cache.domain.exceptions.InvalidWarmWindowException;
 import com.cascada.cache.domain.exceptions.UncacheableQueryException;
 import com.cascada.fabric.domain.exceptions.InvalidClusterSettingsException;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -15,7 +16,8 @@ public record ApiFailure(String code, String message) {
         if (failure instanceof CompletionException && failure.getCause() != null) {
             return from(failure.getCause());
         }
-        if (failure instanceof InvalidRequestException || failure instanceof InvalidClusterSettingsException) {
+        if (failure instanceof InvalidRequestException || failure instanceof InvalidClusterSettingsException
+                || failure instanceof InvalidWarmWindowException) {
             return new ApiFailure("INVALID_REQUEST", failure.getMessage());
         }
         if (failure instanceof InvalidCachePrefixException invalid) {

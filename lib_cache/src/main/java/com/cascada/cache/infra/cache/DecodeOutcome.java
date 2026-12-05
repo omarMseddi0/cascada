@@ -1,7 +1,7 @@
 package com.cascada.cache.infra.cache;
 
 import com.cascada.cache.domain.models.frame.ResultFrame;
-import com.cascada.cache.domain.exceptions.CacheSerializationException;
+import com.cascada.cache.infra.exceptions.CacheSerializationException;
 import java.util.Optional;
 
 /** Result of one worker decode, with corruption handled by the ordered producer. */

@@ -574,7 +574,7 @@ class ValkeySparkProcessIntegrationTest {
         String logical = global(BASE, END);
         try (var validating = new CascadaEngineFactory(settings, physical, application)) {
             same(validating.executeLogicalQueryUseCase().query(logical).frame(), truth(logical));
-            var warmer = validating.warmCacheUseCase();
+            var warmer = validating.warmRecentBucketsUseCase();
             assertThat(warmer.warmLookbackWindow(END + 1, warming.lookback()).bucketsWarmed()).isEqualTo(7);
             oracle.sql("""
                     INSERT INTO delta.`%s`

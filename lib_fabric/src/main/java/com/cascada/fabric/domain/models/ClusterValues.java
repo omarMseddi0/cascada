@@ -1,23 +1,33 @@
 package com.cascada.fabric.domain.models;
 
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.regex.Pattern;
 
-/** Immutable single-line scalar values passed to the manifest rendering boundary. */
-public record ClusterValues(Map<String, String> placeholders) {
+/** Prepared cluster settings used by deployment and driver lifecycle operations. */
+public record ClusterValues(ClusterIdentity identity, ClusterCapacity capacity, ClusterPorts ports, ClusterStorage storage) {
+    private static final Pattern SINGLE_LINE_SCALAR = Pattern.compile("[\\p{L}\\p{M}\\p{N}_./:@=+,%?~\\-]*");
+
     public ClusterValues {
-        placeholders.forEach((key, value) -> {
-            if (key == null || !key.matches("[A-Za-z_][A-Za-z0-9_]*") || value == null
-                    || !value.matches("[\\p{L}\\p{M}\\p{N}_./:@=+,%?~\\-]*")) {
-                throw new IllegalArgumentException("Unsafe manifest placeholder: " + key
-                        + "; use simple scalar values and percent-encode special URL characters");
-            }
-        });
-        placeholders = Collections.unmodifiableMap(new LinkedHashMap<>(placeholders));
+        requireScalar("releaseName", identity.releaseName());
+        requireScalar("copySuffix", identity.copySuffix());
+        requireScalar("namespace", identity.namespace());
+        requireScalar("containerImage", identity.containerImage());
+        requireScalar("imagePullSecret", identity.imagePullSecret());
+        requireScalar("driverMaxResultSize", capacity.driverMaxResultSize());
+        requireScalar("placementLabel", identity.placementLabel());
+        requireScalar("placementValue", identity.placementValue());
+        requireScalar("timeColumn", storage.timeColumn());
+        requireScalar("mainTableName", storage.mainTableName());
+        requireScalar("mainTablePath", storage.mainTablePath());
+        requireScalar("redisUrl", storage.valkeyUrl());
+        requireScalar("hdfsDefaultFs", storage.hdfsDefaultFilesystem());
+        requireScalar("dataHostPath", storage.dataHostPath());
+        requireScalar("dataMountPath", storage.dataMountPath());
     }
 
-    public String namespace() { return placeholders.get("namespace"); }
-    public String driverWorkloadName() { return placeholders.get("driverWorkloadName"); }
-    public String get(String key) { return placeholders.get(key); }
+    private static void requireScalar(String name, String value) {
+        if (value == null || !SINGLE_LINE_SCALAR.matcher(value).matches()) {
+            throw new IllegalArgumentException("Unsafe manifest placeholder: " + name
+                    + "; use simple scalar values and percent-encode special URL characters");
+        }
+    }
 }

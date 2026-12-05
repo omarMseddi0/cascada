@@ -72,7 +72,7 @@ final class CascadaRuntime implements AutoCloseable {
             PrepareClusterSettingsUseCase preparation = new ClusterSettingsService(sparkConfiguration::deriveMemorySplit);
             var clusterChanges = new ChangeClusterService(preparation, clusters);
             http.bindClusterLifecycle(clusterChanges);
-            warming = new CacheWarmingScheduler(factory.warmCacheUseCase(), applicationSettings.warming(), java.time.Clock.systemUTC());
+            warming = new CacheWarmingScheduler(factory.warmRecentBucketsUseCase(), applicationSettings.warming(), java.time.Clock.systemUTC());
             resources.add(warming);
             CancellationInterceptor administration = new CancellationInterceptor(applicationSettings.server());
             resources.add(administration);

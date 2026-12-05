@@ -1,7 +1,7 @@
 package com.cascada.cache.infra.cache;
 
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
-import com.cascada.cache.domain.ports.out.CacheValueSerializerPort;
+import com.cascada.cache.infra.serialization.CacheFrameCodec;
 import com.cascada.cache.domain.ports.out.ExactCubeStorePort;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.key.CacheKeyConstants;
@@ -108,12 +108,12 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
     private final ValkeyCacheBackendAdapter backend;
     private final RedisCommands<byte[], byte[]> commands;
     private final RedisAsyncCommands<byte[], byte[]> reads;
-    private final CacheValueSerializerPort serializer;
+    private final CacheFrameCodec serializer;
     private final byte[] fenceKey;
     private final byte[] revisionKey;
 
     ValkeyExactCubeStore(ValkeyCacheBackendAdapter backend, RedisCommands<byte[], byte[]> commands,
-                         RedisAsyncCommands<byte[], byte[]> reads, CacheValueSerializerPort serializer,
+                         RedisAsyncCommands<byte[], byte[]> reads, CacheFrameCodec serializer,
                          String fenceKey, String revisionKey) {
         this.backend = backend;
         this.commands = commands;

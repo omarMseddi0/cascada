@@ -2,9 +2,8 @@ package com.cascada.cache.domain.services;
 
 import com.cascada.cache.infra.serialization.PortableFrameSerializer;
 import com.cascada.cache.domain.models.query.QueryResult;
-import com.cascada.cache.domain.models.warming.WarmingReport;
 import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
-import com.cascada.cache.domain.ports.in.WarmCacheUseCase;
+import com.cascada.cache.domain.ports.in.RecordQueryDemandUseCase;
 import com.cascada.cache.domain.ports.out.QueryExecutorPort;
 import com.cascada.cache.domain.services.hashing.QueryHashGenerator;
 import com.cascada.cache.domain.services.safety.SafetyRuleRegistry;
@@ -18,7 +17,6 @@ import com.cascada.cache.domain.models.safety.CacheConfiguration;
 import com.cascada.cache.domain.models.time.TimeRange;
 import com.cascada.cache.fixture.ValkeyTestDatabase;
 import com.cascada.identity.domain.models.QueryHash;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -40,17 +38,7 @@ class SmallRangeWarmingVoteTest {
     private final List<QueryHash> votes = new ArrayList<>();
     private final QueryExecutorPort spark = sql -> ResultFrame.builder()
             .column("appName", ColumnType.STRING).column("bytes", ColumnType.DOUBLE).row("netflix", 1.0).build();
-    private final WarmCacheUseCase votingWarmer = new WarmCacheUseCase() {
-        @Override public void recordQuery(QueryHash queryHash, CanonicalQueryObject canonicalObject) {
-            votes.add(queryHash);
-        }
-        @Override public WarmingReport warmCycle(long start, long end, boolean forceOverwrite) {
-            return new WarmingReport(0, 0, 0);
-        }
-        @Override public WarmingReport warmLookbackWindow(long nowSeconds, Duration lookback) {
-            return new WarmingReport(0, 0, 0);
-        }
-    };
+    private final RecordQueryDemandUseCase demand = (queryHash, query) -> votes.add(queryHash);
 
     private CanonicalQueryObject oneDayBy(String groupBy) {
         return new CanonicalQueryObject(HashComponents.of(List.of(groupBy), List.of("SUM(bytes)"), List.of()),
@@ -63,7 +51,7 @@ class SmallRangeWarmingVoteTest {
                 valkey.cache(new PortableFrameSerializer()), spark,
                 (sql, gapPlan) -> "GAP_SQL", CacheExecutionConfiguration.defaults());
         return new ExecuteCachedQueryService(SafetyRuleRegistry.defaultRegistry(), configuration,
-                new QueryHashGenerator(), engine, spark, votingWarmer).execute(query);
+                new QueryHashGenerator(), engine, spark, demand).execute(query);
     }
 
     @Test

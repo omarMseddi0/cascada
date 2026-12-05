@@ -1,10 +1,10 @@
 package com.cascada.app.app.api;
 
 import com.cascada.app.adapter.in.grpc.protocol.*;
-import com.cascada.cache.domain.ports.in.*;
 import com.cascada.cache.domain.ports.in.FlushCacheUseCase;
 import com.cascada.cache.domain.ports.in.MeasureCacheSizeUseCase;
 import com.cascada.cache.domain.ports.in.WarmCacheUseCase;
+import com.cascada.cache.domain.models.warming.WarmWindowRequest;
 import io.grpc.stub.StreamObserver;
 import lombok.RequiredArgsConstructor;
 
@@ -26,7 +26,7 @@ public final class CacheGrpcService extends CacheServiceGrpc.CacheServiceImplBas
     }
     @Override public void warmCache(WarmCacheRequest request, StreamObserver<WarmCacheResponse> response) {
         respond(response, () -> {
-            var report = CacheAdministrationRequests.warm(warm, request.getStart(), request.getEnd(), request.getForceOverwrite());
+            var report = warm.warmRequestedWindow(new WarmWindowRequest(request.getStart(), request.getEnd(), request.getForceOverwrite()));
             return WarmCacheResponse.newBuilder().setPatternsWarmed(report.patternsWarmed())
                     .setBucketsWarmed(report.bucketsWarmed()).setBucketsSkipped(report.bucketsSkipped()).build();
         });

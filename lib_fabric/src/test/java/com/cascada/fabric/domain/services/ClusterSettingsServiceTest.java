@@ -13,29 +13,24 @@ class ClusterSettingsServiceTest {
     @Test
     void defaultsApplyWhenNoSettingsAreProvided() {
         ClusterValues values = new ClusterSettingsService(new SparkConfigurationDeriver()::deriveMemorySplit).prepareClusterSettings(Map.of());
-        assertThat(values.namespace()).isEqualTo("default");
-        assertThat(values.get("serviceAccountName")).isEqualTo("cascada-spark-copy1");
-        assertThat(values.get("executorMemory")).isEqualTo("6g");
-        assertThat(values.get("executorLimitCores")).isEqualTo("4"); // default 3 cores + 1
+        assertThat(values.identity().namespace()).isEqualTo("default");
+        assertThat(values.capacity().executorHeapGigabytes()).isEqualTo(6L);
+        assertThat(values.capacity().executorCoreLimit()).isEqualTo(4); // default 3 cores + 1
     }
 
     @Test
-    void derivesResourceNamesAndDriverHostFromReleaseAndSuffix() {
+    void derivesDriverWorkloadNameFromReleaseAndSuffix() {
         ClusterValues values = new ClusterSettingsService(new SparkConfigurationDeriver()::deriveMemorySplit).prepareClusterSettings(Map.of(
                 "CASCADA_RELEASE_NAME", "rel",
                 "CASCADA_COPY_SUFFIX", "c2",
                 "CASCADA_NAMESPACE", "ns"));
-        assertThat(values.driverWorkloadName()).isEqualTo("rel-driver-c2");
-        assertThat(values.get("driverServiceName")).isEqualTo("rel-spark-driver-c2");
-        assertThat(values.get("roleName")).isEqualTo("rel-namespace-role-c2");
-        assertThat(values.get("driverHost")).isEqualTo("rel-spark-driver-c2.ns.svc.cluster.local");
-        assertThat(values.get("podNamePrefix")).isEqualTo("rel-exec-c2");
+        assertThat(values.identity().driverWorkloadName()).isEqualTo("rel-driver-c2");
     }
 
     @Test
     void limitCoresTracksExecutorCores() {
         assertThat(new ClusterSettingsService(new SparkConfigurationDeriver()::deriveMemorySplit).prepareClusterSettings(Map.of("CASCADA_EXECUTOR_CORES", "7"))
-                .get("executorLimitCores")).isEqualTo("8");
+                .capacity().executorCoreLimit()).isEqualTo(8);
     }
 
     @Test
@@ -60,27 +55,20 @@ class ClusterSettingsServiceTest {
                 "CASCADA_MAX_EXECUTORS", "2147483647",
                 "CASCADA_REPLICAS", "1"));
 
-        assertThat(values.get("executorLimitCores")).isEqualTo("2147483647");
-        assertThat(values.get("maxExecutors")).isEqualTo("2147483647");
-        assertThat(values.get("replicas")).isEqualTo("1");
+        assertThat(values.capacity().executorCoreLimit()).isEqualTo(Integer.MAX_VALUE);
+        assertThat(values.capacity().maximumExecutors()).isEqualTo(Integer.MAX_VALUE);
+        assertThat(values.capacity().driverReplicas()).isEqualTo(1);
     }
 
     @Test
     void initialExecutorTargetAlwaysFitsTheDynamicAllocationBounds() {
         ClusterValues singleExecutor = new ClusterSettingsService(new SparkConfigurationDeriver()::deriveMemorySplit).prepareClusterSettings(Map.of(
                 "CASCADA_MIN_EXECUTORS", "0", "CASCADA_MAX_EXECUTORS", "1"));
-        assertThat(singleExecutor.get("initialExecutors")).isEqualTo("1");
+        assertThat(singleExecutor.capacity().initialExecutors()).isEqualTo(1);
 
         ClusterValues raisedMinimum = new ClusterSettingsService(new SparkConfigurationDeriver()::deriveMemorySplit).prepareClusterSettings(Map.of(
                 "CASCADA_MIN_EXECUTORS", "4", "CASCADA_MAX_EXECUTORS", "8"));
-        assertThat(raisedMinimum.get("initialExecutors")).isEqualTo("4");
-    }
-
-    @Test
-    void placeholdersAreReadOnly() {
-        ClusterValues values = new ClusterSettingsService(new SparkConfigurationDeriver()::deriveMemorySplit).prepareClusterSettings(Map.of());
-        assertThatThrownBy(() -> values.placeholders().put("namespace", "other"))
-                .isInstanceOf(UnsupportedOperationException.class);
+        assertThat(raisedMinimum.capacity().initialExecutors()).isEqualTo(4);
     }
 
     private static void assertInvalid(String key, String value) {
@@ -93,7 +81,7 @@ class ClusterSettingsServiceTest {
     @Test
     void blankSettingFallsBackToDefault() {
         ClusterValues values = new ClusterSettingsService(new SparkConfigurationDeriver()::deriveMemorySplit).prepareClusterSettings(Map.of("CASCADA_NAMESPACE", "  "));
-        assertThat(values.namespace()).isEqualTo("default");
+        assertThat(values.identity().namespace()).isEqualTo("default");
     }
     @Test
     void rejectsAnOversizedHeapAndMultipleDriversBehindOneHeadlessService() {

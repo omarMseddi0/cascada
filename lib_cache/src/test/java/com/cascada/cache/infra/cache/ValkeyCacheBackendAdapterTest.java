@@ -1,12 +1,12 @@
 package com.cascada.cache.infra.cache;
 
-import com.cascada.cache.domain.ports.out.CacheValueSerializerPort;
+import com.cascada.cache.infra.serialization.CacheFrameCodec;
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
 import com.cascada.cache.domain.models.cancellation.QueryExecutionScope;
 import com.cascada.cache.domain.models.admin.CacheSizeReport;
 import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.ResultFrame;
-import com.cascada.cache.domain.exceptions.CacheSerializationException;
+import com.cascada.cache.infra.exceptions.CacheSerializationException;
 import io.lettuce.core.KeyScanCursor;
 import io.lettuce.core.KeyValue;
 import io.lettuce.core.RedisCommandExecutionException;
@@ -234,7 +234,7 @@ class ValkeyCacheBackendAdapterTest {
             sentArguments.set(text(((byte[][]) args[3])[1]));
             return 1L;
         });
-        CacheValueSerializerPort serializer = new CacheValueSerializerPort() {
+        CacheFrameCodec serializer = new CacheFrameCodec() {
             @Override public byte[] serialize(ResultFrame frame) { return bytes("frame"); }
             @Override public ResultFrame deserialize(byte[] blob) { throw new UnsupportedOperationException(); }
         };
@@ -259,7 +259,7 @@ class ValkeyCacheBackendAdapterTest {
             return redisFuture(response);
         });
         CountDownLatch badDecoded = new CountDownLatch(1);
-        CacheValueSerializerPort corruptForBad = new CacheValueSerializerPort() {
+        CacheFrameCodec corruptForBad = new CacheFrameCodec() {
             @Override public byte[] serialize(ResultFrame frame) { throw new UnsupportedOperationException(); }
             @Override public ResultFrame deserialize(byte[] blob) {
                 if (text(blob).equals("kbad")) {
@@ -317,7 +317,7 @@ class ValkeyCacheBackendAdapterTest {
         });
         CountDownLatch decodesStarted = new CountDownLatch(2);
         CountDownLatch decodesInterrupted = new CountDownLatch(2);
-        CacheValueSerializerPort blockingSerializer = new CacheValueSerializerPort() {
+        CacheFrameCodec blockingSerializer = new CacheFrameCodec() {
             @Override public byte[] serialize(ResultFrame frame) { throw new UnsupportedOperationException(); }
             @Override public ResultFrame deserialize(byte[] blob) {
                 decodesStarted.countDown();
@@ -397,8 +397,8 @@ class ValkeyCacheBackendAdapterTest {
         response.complete(values);
     }
 
-    private static CacheValueSerializerPort serializer() {
-        return new CacheValueSerializerPort() {
+    private static CacheFrameCodec serializer() {
+        return new CacheFrameCodec() {
             @Override
             public byte[] serialize(ResultFrame frame) {
                 throw new UnsupportedOperationException();

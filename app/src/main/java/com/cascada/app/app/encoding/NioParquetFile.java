@@ -1,4 +1,4 @@
-package com.cascada.app.app.api;
+package com.cascada.app.app.encoding;
 
 import java.io.*;
 import java.nio.file.*;

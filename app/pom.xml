@@ -138,6 +138,10 @@
             <artifactId>cascada-lib-spark</artifactId>
         </dependency>
         <dependency>
+            <groupId>com.cascada</groupId>
+            <artifactId>cascada-lib-spark-config</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
         </dependency>

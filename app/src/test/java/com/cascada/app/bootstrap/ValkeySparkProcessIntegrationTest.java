@@ -1,8 +1,11 @@
 package com.cascada.app.bootstrap;
 
+import com.cascada.app.app.encoding.QueryResponseEncoder;
+import com.cascada.app.app.grpc.CacheGrpcService;
+import com.cascada.app.app.grpc.QueryGrpcService;
+import com.cascada.app.app.http.QueryHttpServer;
 import com.cascada.cache.infra.tracking.ValkeyQueryPopularityAdapter;
 import com.cascada.app.adapter.in.grpc.protocol.*;
-import com.cascada.app.app.api.*;
 import com.cascada.app.infra.configs.*;
 import com.cascada.app.app.schedulers.models.WarmingSettings;
 import com.cascada.app.infra.configs.models.TableSettings;

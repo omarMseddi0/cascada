@@ -1,4 +1,4 @@
-package com.cascada.app.app.api;
+package com.cascada.app.app.grpc;
 
 import com.cascada.app.adapter.in.grpc.protocol.*;
 import com.cascada.app.app.exceptions.InvalidRequestException;

@@ -1,5 +1,6 @@
-package com.cascada.app.app.api;
+package com.cascada.app.app.grpc;
 
+import com.cascada.app.app.encoding.ResultCellVisitor;
 import com.cascada.app.adapter.in.grpc.protocol.Cell;
 import java.math.BigDecimal;
 

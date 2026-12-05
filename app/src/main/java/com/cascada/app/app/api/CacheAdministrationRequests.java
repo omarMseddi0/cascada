@@ -7,13 +7,13 @@ import java.util.Optional;
 /**
  * Cache administration request validation shared by the HTTP and gRPC adapters.
  */
-final class CacheAdministrationRequests {
+public final class CacheAdministrationRequests {
 
     private CacheAdministrationRequests() {
     }
 
     /** Flushes everything, or only the bucket keys under {@code prefix} when one is given. */
-    static long flush(FlushCacheUseCase flush, Optional<String> prefix) {
+    public static long flush(FlushCacheUseCase flush, Optional<String> prefix) {
         if (prefix.isEmpty()) {
             return flush.flushEverything();
         }

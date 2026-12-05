@@ -1,4 +1,4 @@
-package com.cascada.app.app.api;
+package com.cascada.app.app.encoding;
 
 import com.cascada.cache.domain.models.frame.FrameColumnReader;
 import java.util.Map;

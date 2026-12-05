@@ -1,6 +1,6 @@
 package com.cascada.app.app.models.api;
 
-import com.cascada.app.app.api.QueryResponseEncoder;
+import com.cascada.app.app.encoding.QueryResponseEncoder;
 import java.io.IOException;
 import java.nio.file.Path;
 

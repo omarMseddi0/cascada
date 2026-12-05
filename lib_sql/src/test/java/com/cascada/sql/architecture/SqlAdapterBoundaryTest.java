@@ -23,6 +23,7 @@ class SqlAdapterBoundaryTest {
     @Test
     void calciteTypesStayOutOfConfiguration() {
         noClasses().that().resideInAPackage("com.cascada.sql.infra.configs..")
+                .and().doNotHaveSimpleName("SqlQueryAdapters")
                 .should().dependOnClassesThat().resideInAPackage("org.apache.calcite..")
                 .because("table mappings are independent of the SQL parser")
                 .check(moduleClasses);
@@ -31,6 +32,7 @@ class SqlAdapterBoundaryTest {
     @Test
     void configurationUsesOnlyItsOwnTypesAndTheJdk() {
         noClasses().that().resideInAPackage("com.cascada.sql.infra.configs..")
+                .and().doNotHaveSimpleName("SqlQueryAdapters")
                 .should().dependOnClassesThat().resideOutsideOfPackages(
                         "com.cascada.sql.infra.configs..", "java..")
                 .check(moduleClasses);

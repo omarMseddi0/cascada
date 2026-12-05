@@ -1,4 +1,4 @@
-package com.cascada.app.app.api;
+package com.cascada.app.app.grpc;
 
 import com.google.protobuf.ByteString;
 import java.io.OutputStream;

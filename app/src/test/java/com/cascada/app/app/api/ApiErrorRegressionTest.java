@@ -1,5 +1,7 @@
 package com.cascada.app.app.api;
 
+import com.cascada.app.app.grpc.QueryGrpcService;
+import com.cascada.app.app.http.QueryHttpServer;
 import com.cascada.app.adapter.in.grpc.protocol.QueryRequest;
 import com.cascada.app.adapter.in.grpc.protocol.QueryServiceGrpc;
 import io.grpc.ManagedChannel;

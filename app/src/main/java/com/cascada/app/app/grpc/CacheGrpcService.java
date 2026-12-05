@@ -1,5 +1,6 @@
-package com.cascada.app.app.api;
+package com.cascada.app.app.grpc;
 
+import com.cascada.app.app.api.CacheAdministrationRequests;
 import com.cascada.app.adapter.in.grpc.protocol.*;
 import com.cascada.cache.domain.ports.in.FlushCacheUseCase;
 import com.cascada.cache.domain.ports.in.MeasureCacheSizeUseCase;

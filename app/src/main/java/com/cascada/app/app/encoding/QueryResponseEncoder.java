@@ -1,4 +1,4 @@
-package com.cascada.app.app.api;
+package com.cascada.app.app.encoding;
 
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
 import com.cascada.cache.domain.models.frame.FrameColumnReader;
@@ -14,8 +14,7 @@ import org.apache.parquet.schema.*;
 
 /** Encodes the final cache result, so exports preserve cache reconstruction and bypass semantics. */
 public final class QueryResponseEncoder {
-    /** The one JSON mapper of the inbound API (request parsing and response encoding). */
-    static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = new ObjectMapper();
     private QueryResponseEncoder() {}
 
     public static void json(ResultFrame frame, OutputStream output) throws IOException {

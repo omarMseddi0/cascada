@@ -45,6 +45,18 @@ class AppArchitectureTest {
     }
 
     @Test
+    void httpAndGrpcAdaptersStayIndependent() {
+        noClasses().that().resideInAPackage("com.cascada.app.app.http..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "com.cascada.app.app.grpc..", "com.cascada.app.adapter.in.grpc.protocol..", "io.grpc..")
+                .check(CLASSES);
+        noClasses().that().resideInAPackage("com.cascada.app.app.grpc..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "com.cascada.app.app.http..", "com.sun.net.httpserver..")
+                .check(CLASSES);
+    }
+
+    @Test
     void outboundAdaptersDoNotDependOnCompositionOrServices() {
         noClasses().that().resideInAPackage("com.cascada.app.infra.execution..")
                 .should().dependOnClassesThat().resideInAnyPackage(

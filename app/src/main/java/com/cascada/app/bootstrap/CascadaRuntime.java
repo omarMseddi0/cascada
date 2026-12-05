@@ -1,10 +1,11 @@
 package com.cascada.app.bootstrap;
 
-import com.cascada.app.app.api.CacheGrpcService;
-import com.cascada.app.app.api.CancellationInterceptor;
-import com.cascada.app.app.api.ClusterGrpcService;
-import com.cascada.app.app.api.QueryGrpcService;
-import com.cascada.app.app.api.QueryHttpServer;
+import com.cascada.app.app.grpc.CacheGrpcService;
+import com.cascada.app.app.grpc.CancellationInterceptor;
+import com.cascada.app.app.grpc.ClusterGrpcService;
+import com.cascada.app.app.grpc.GrpcServer;
+import com.cascada.app.app.grpc.QueryGrpcService;
+import com.cascada.app.app.http.QueryHttpServer;
 import com.cascada.app.app.schedulers.CacheWarmingScheduler;
 import com.cascada.app.infra.execution.LazyQueryExecutor;
 import com.cascada.fabric.infra.kubernetes.KubernetesClusterDeployment;
@@ -24,13 +25,9 @@ import com.cascada.fabric.domain.services.ClusterLifecycleService;
 import com.cascada.fabric.domain.services.ClusterSettingsService;
 import com.cascada.sparkconfig.domain.ports.in.DeriveSparkConfigurationUseCase;
 import com.cascada.sparkconfig.domain.services.SparkConfigurationDeriver;
-import io.grpc.Server;
-import io.grpc.ServerBuilder;
-import io.grpc.ServerInterceptors;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
@@ -40,7 +37,7 @@ final class CascadaRuntime implements AutoCloseable {
     private final AtomicBoolean closing = new AtomicBoolean();
     private final CountDownLatch closed = new CountDownLatch(1);
     private final QueryHttpServer http;
-    private final Server grpc;
+    private final GrpcServer grpc;
     private final CacheWarmingScheduler warming;
 
     CascadaRuntime(EngineSettings settings, Supplier<? extends QueryExecutorPort> executorFactory,
@@ -76,15 +73,10 @@ final class CascadaRuntime implements AutoCloseable {
             resources.add(warming);
             CancellationInterceptor administration = new CancellationInterceptor(applicationSettings.server());
             resources.add(administration);
-            grpc = ServerBuilder.forPort(applicationSettings.server().grpcPort()).addService(service)
-                    .addService(ServerInterceptors.intercept(new CacheGrpcService(factory.measureCacheSizeUseCase(),
-                            factory.flushCacheUseCase(), factory.warmCacheUseCase()), administration))
-                    .addService(ServerInterceptors.intercept(new ClusterGrpcService(clusterChanges), administration))
-                    .build();
-            resources.add(() -> {
-                grpc.shutdownNow();
-                grpc.awaitTermination(applicationSettings.server().shutdownTimeout().toMillis(), TimeUnit.MILLISECONDS);
-            });
+            grpc = new GrpcServer(applicationSettings.server(), service,
+                    new CacheGrpcService(factory.measureCacheSizeUseCase(), factory.flushCacheUseCase(), factory.warmCacheUseCase()),
+                    new ClusterGrpcService(clusterChanges), administration);
+            resources.add(grpc);
         } catch (Exception failure) {
             try { closeResources(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
@@ -93,7 +85,7 @@ final class CascadaRuntime implements AutoCloseable {
 
     void start() throws Exception { grpc.start(); http.start(); warming.start(); }
     int httpPort() { return http.port(); }
-    int grpcPort() { return grpc.getPort(); }
+    int grpcPort() { return grpc.port(); }
     void awaitTermination() throws InterruptedException { grpc.awaitTermination(); }
 
     @Override public void close() throws Exception {

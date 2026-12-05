@@ -1,5 +1,7 @@
-package com.cascada.app.app.api;
+package com.cascada.app.app.encoding;
 
+import com.cascada.app.app.grpc.QueryGrpcService;
+import com.cascada.app.app.http.QueryHttpServer;
 import com.cascada.app.adapter.in.grpc.protocol.*;
 import com.cascada.cache.domain.models.query.QueryResult;
 import com.cascada.cache.domain.models.frame.*;

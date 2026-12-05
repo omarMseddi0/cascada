@@ -1,6 +1,6 @@
 package com.cascada.app.bootstrap;
 
-import com.cascada.app.app.api.QueryResponseEncoder;
+import com.cascada.app.app.encoding.QueryResponseEncoder;
 import com.cascada.spark.infra.spark.SparkDeltaQueryExecutor;
 import org.apache.spark.sql.SparkSession;
 import org.junit.jupiter.api.Test;

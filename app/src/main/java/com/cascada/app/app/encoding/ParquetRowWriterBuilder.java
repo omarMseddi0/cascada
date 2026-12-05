@@ -1,4 +1,4 @@
-package com.cascada.app.app.api;
+package com.cascada.app.app.encoding;
 
 import org.apache.hadoop.conf.Configuration;
 import org.apache.parquet.hadoop.ParquetWriter;

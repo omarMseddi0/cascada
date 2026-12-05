@@ -21,13 +21,10 @@ import com.cascada.cache.domain.ports.in.RecordQueryDemandUseCase;
 import com.cascada.cache.domain.ports.out.CacheBackendPort;
 import com.cascada.cache.domain.ports.out.CoverageIndexPort;
 import com.cascada.cache.domain.ports.out.GapQueryRewriterPort;
-import com.cascada.cache.domain.ports.out.LogicalSqlTranslatorPort;
 import com.cascada.cache.domain.ports.out.QueryExecutorPort;
 import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
 import com.cascada.cache.domain.services.cube.CertifiedBucketWarming;
 import com.cascada.cache.domain.services.cube.ExactCubeExecution;
-import com.cascada.sql.infra.calcite.ExactCubeSqlAdapter;
-import com.cascada.cache.domain.ports.out.SqlCanonicalizerPort;
 import com.cascada.cache.domain.services.CacheAdministrationService;
 import com.cascada.cache.domain.services.CacheExecutionEngine;
 import com.cascada.cache.domain.services.ExecuteCachedQueryService;
@@ -40,14 +37,10 @@ import com.cascada.cache.domain.services.safety.SafetyRuleRegistry;
 import com.cascada.cache.domain.services.warming.DataChangeDetector;
 import com.cascada.cache.domain.services.warming.WarmingQueue;
 import com.cascada.cache.domain.models.safety.CacheConfiguration;
-import com.cascada.sql.infra.calcite.CalciteCanonicalObjectFactory;
-import com.cascada.sql.infra.calcite.GapQueryRewriterAdapter;
-import com.cascada.sql.infra.calcite.LogicalToPhysicalSqlTranslator;
 import com.cascada.sql.infra.configs.models.RegisteredTable;
 import com.cascada.sql.infra.configs.TableCatalog;
-import com.cascada.sql.infra.configs.models.TimeDimensionMap;
+import com.cascada.sql.infra.configs.SqlQueryAdapters;
 import java.time.Clock;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -71,7 +64,7 @@ public final class CascadaEngineFactory implements AutoCloseable {
     private final ValkeyCacheBackendAdapter cacheBackend;
     private final CoverageIndexPort coverageIndex;
     private final ValkeyQueryPopularityAdapter popularityTracker;
-    private final TableCatalog tableCatalog;
+    private final SqlQueryAdapters sql;
     private final CubeShapeCatalog cubeCatalog;
     private final WarmingOrchestrator warmingOrchestrator;
     private final ExecuteCachedQueryService cachedQueryUseCase;
@@ -107,7 +100,7 @@ public final class CascadaEngineFactory implements AutoCloseable {
         this.queryExecutor = Objects.requireNonNull(queryExecutor, "queryExecutor");
         // Validate configuration before opening the backend's network resources.
         CacheConfiguration validatedConfiguration = resolveCacheSafetyConfiguration();
-        this.tableCatalog = createTableCatalog();
+        this.sql = new SqlQueryAdapters(createTableCatalog(), batchPaths(), settings.cacheExecution());
         this.cacheTasks = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("cache-gap-", 0).factory());
         int mergeThreads = Math.min(settings.cacheExecution().mergeWorkerCount(),
                 Runtime.getRuntime().availableProcessors());
@@ -124,10 +117,10 @@ public final class CascadaEngineFactory implements AutoCloseable {
             this.popularityTracker = openedPopularityTracker;
 
             this.cubeCatalog = new CubeShapeCatalog();
-            GapQueryRewriterPort gapQueryRewriter = createGapQueryRewriter();
+            GapQueryRewriterPort gapQueryRewriter = sql.gapRewriter();
             // The current registered-source deployment grants the same table visibility to every SQL caller.
             // Deployments with different effective policies must configure separate scope identities.
-            var exactSql = new ExactCubeSqlAdapter(batchPaths(), settings.cacheExecution().timeColumnName());
+            var exactSql = sql.exactCubeSql();
             BucketSourceResolver bucketSources = null;
             ExactCubeExecution exactCube = null;
             CertifiedBucketWarming certifiedWarming = null;
@@ -151,7 +144,7 @@ public final class CascadaEngineFactory implements AutoCloseable {
             this.cachedQueryUseCase = new ExecuteCachedQueryService(SafetyRuleRegistry.defaultRegistry(),
                     validatedConfiguration, new QueryHashGenerator(), executionEngine, queryExecutor,
                     applicationSettings.warming().enabled() ? warmingOrchestrator : null);
-            this.logicalQueryUseCase = new ExecuteLogicalQueryService(createTranslator(), createCanonicalizer(),
+            this.logicalQueryUseCase = new ExecuteLogicalQueryService(sql.translator(), sql.canonicalizer(),
                     cachedQueryUseCase, queryExecutor, exactCube, bucketSources);
             this.administrationService = new CacheAdministrationService(cacheBackend, coverageIndex, cubeCatalog);
             mergeTasks.prestartAllCoreThreads();
@@ -185,7 +178,7 @@ public final class CascadaEngineFactory implements AutoCloseable {
                                                           BucketSourceResolver bucketSources) {
         WarmingSettings warming = applicationSettings.warming();
         return new WarmingOrchestrator(cacheBackend, queryExecutor, gapQueryRewriter,
-                new WarmingQueue(warming.maximumPatterns()), popularityTracker, coverageIndex, createCanonicalizer(),
+                new WarmingQueue(warming.maximumPatterns()), popularityTracker, coverageIndex, sql.canonicalizer(),
                 createDataChangeDetector(), cubeCatalog,
                 new WarmingConfiguration(settings.cacheExecution().bucketSeconds(), settings.warmingTopNQueries(),
                         warming.maximumPatterns(), warming.lookback(), applicationSettings.cacheSafety().maximumCachedRows(),
@@ -206,7 +199,7 @@ public final class CascadaEngineFactory implements AutoCloseable {
     private DataChangeDetector createDataChangeDetector() {
         WarmingSettings warming = applicationSettings.warming();
         return warming.hasValidationSql()
-                ? new DataChangeDetector(cacheBackend, createTranslator(), queryExecutor, warming.validationSql(),
+                ? new DataChangeDetector(cacheBackend, sql.translator(), queryExecutor, warming.validationSql(),
                         warming.lookback(), settings.cacheExecution().timeColumnName())
                 : null;
     }
@@ -232,44 +225,10 @@ public final class CascadaEngineFactory implements AutoCloseable {
                 settings.cacheExecution().timeColumnName()));
     }
 
-    /** Calcite canonicalisation, behind the cache's port. */
-    private SqlCanonicalizerPort createCanonicalizer() {
-        return new CalciteCanonicalObjectFactory(timeDimensions(), batchPaths(),
-                settings.cacheExecution().fixedStepSeconds());
-    }
-
     private Set<String> batchPaths() {
         return applicationSettings.tables().isEmpty() ? Set.of(settings.mainTablePath())
                 : applicationSettings.tables().stream().filter(table -> table.sourceType().equals("HOT_BATCH"))
                         .map(TableSettings::deltaPath).collect(Collectors.toUnmodifiableSet());
-    }
-
-    /**
-     * The physical time columns canonicalisation and gap rewriting both recognise: the configured cache
-     * time column plus every registered table's mapped time columns.
-     */
-    private TimeDimensionMap timeDimensions() {
-        Set<String> timeColumns = new HashSet<>(tableCatalog.physicalTimeColumns());
-        timeColumns.add(settings.cacheExecution().timeColumnName());
-        return new TimeDimensionMap(timeColumns);
-    }
-
-    /**
-     * Logical→physical translation, behind the cache's port.
-     *
-     * <p>The bucket step handed to the translator is the <b>fixed internal step</b>, not the bucket
-     * width. The translator emits {@code FLOOR(ts/step)*step} rows, the cache stores them at that same
-     * step, and the merge resamples up to whatever the user asked for. Passing the bucket width here
-     * instead would make the SQL produce day-granular rows while the merge expected step-granular ones.
-     */
-    private LogicalSqlTranslatorPort createTranslator() {
-        return new LogicalToPhysicalSqlTranslator(settings.cacheExecution().fixedStepSeconds(), tableCatalog);
-    }
-
-    /** Gap-query rewriting, behind the cache's port. */
-    private GapQueryRewriterPort createGapQueryRewriter() {
-        return new GapQueryRewriterAdapter(timeDimensions(),
-                settings.cacheExecution().timeColumnName(), settings.cacheExecution().bucketSeconds());
     }
 
     /** The read path for an already-canonicalised query. */

@@ -1,6 +1,6 @@
 package com.cascada.spark.infra.configs;
 
-import com.cascada.spark.domain.models.SparkSessionConfig;
+import com.cascada.spark.infra.configs.models.SparkSessionConfig;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 

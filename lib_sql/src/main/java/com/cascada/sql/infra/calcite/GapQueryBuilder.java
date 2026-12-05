@@ -3,7 +3,7 @@ package com.cascada.sql.infra.calcite;
 import com.cascada.cache.domain.models.merge.AverageIngredients;
 import com.cascada.cache.domain.models.time.GapPlan;
 import com.cascada.cache.domain.models.time.TimeRange;
-import com.cascada.sql.domain.models.TimeDimensionMap;
+import com.cascada.sql.infra.configs.models.TimeDimensionMap;
 import com.cascada.sql.infra.exceptions.UnsupportedSqlException;
 import java.util.ArrayList;
 import java.util.Comparator;

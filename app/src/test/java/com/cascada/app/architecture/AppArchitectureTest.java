@@ -50,7 +50,7 @@ class AppArchitectureTest {
                 .should().dependOnClassesThat().resideInAnyPackage(
                         "com.cascada.app.bootstrap..", "com.cascada.cache.domain.services..",
                         "com.cascada.fabric.infra..", "com.cascada.fabric.domain.services..",
-                        "com.cascada.spark.infra..", "com.cascada.spark.domain.services..")
+                        "com.cascada.spark.infra..")
                 .check(CLASSES);
     }
 

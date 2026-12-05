@@ -5,7 +5,7 @@ import com.cascada.sql.infra.models.calcite.time.CanonicalTimeSeriesShape;
 import com.cascada.sql.infra.models.calcite.time.CanonicalTimeRangeExtraction;
 import com.cascada.sql.infra.models.calcite.time.CanonicalTimeBound;
 import com.cascada.cache.domain.models.time.TimeRange;
-import com.cascada.sql.domain.models.TimeDimensionMap;
+import com.cascada.sql.infra.configs.models.TimeDimensionMap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;

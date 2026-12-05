@@ -1,6 +1,6 @@
 package com.cascada.sql.infra.calcite;
 
-import com.cascada.sql.domain.models.TimeDimensionMap;
+import com.cascada.sql.infra.configs.models.TimeDimensionMap;
 import com.cascada.sql.infra.exceptions.UnsupportedSqlException;
 import java.util.HashSet;
 import java.util.Locale;

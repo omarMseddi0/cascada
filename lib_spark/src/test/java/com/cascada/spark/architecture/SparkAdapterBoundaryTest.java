@@ -8,20 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
-/**
- * Guards the claim this module's design rests on: <b>the Spark session configuration is a pure value, and
- * only the executor adapter touches Spark.</b>
- *
- * <p>That claim is what makes "local and cluster are the same code" verifiable. The whole configuration
- * contract — Delta always enabled, {@code spark.json} layering, the precedence env &gt; spark.json &gt;
- * defaults — is unit-tested in milliseconds with no Spark on the test path, and it can only stay that way if
- * no Spark type and no environment read creeps into {@code domain/}.
- *
- * <p>The second rule below is the one that would have caught a real defect: the config builder used to
- * default its lookup to {@code System::getenv}, so a class documented as pure read the operating system and
- * could produce different output on two machines.
- */
-class SparkHexagonBoundaryTest {
+class SparkAdapterBoundaryTest {
 
     private static JavaClasses moduleClasses;
 
@@ -34,8 +21,8 @@ class SparkHexagonBoundaryTest {
     }
 
     @Test
-    void sparkTypesAppearOnlyInAdapters() {
-        noClasses().that().resideInAPackage("com.cascada.spark.domain..")
+    void sparkTypesStayOutOfConfiguration() {
+        noClasses().that().resideInAPackage("com.cascada.spark.infra.configs..")
                 .should().dependOnClassesThat().resideInAnyPackage("org.apache.spark..", "io.delta..")
                 .because("the configuration contract must be testable without a Spark runtime")
                 .check(moduleClasses);
@@ -50,17 +37,10 @@ class SparkHexagonBoundaryTest {
     }
 
     @Test
-    void domainDoesNotDependOnTheAdapterLayer() {
-        noClasses().that().resideInAPackage("com.cascada.spark.domain..")
-                .should().dependOnClassesThat().resideInAPackage("com.cascada.spark.infra..")
-                .check(moduleClasses);
-    }
-
-    @Test
-    void domainDependsOnlyOnDomainTypesAndTheJdk() {
-        noClasses().that().resideInAPackage("com.cascada.spark.domain..")
+    void configurationUsesOnlyItsModelsSharedSettingsAndTheJdk() {
+        noClasses().that().resideInAPackage("com.cascada.spark.infra.configs..")
                 .should().dependOnClassesThat().resideOutsideOfPackages(
-                        "com.cascada.spark.domain..", "java..")
+                        "com.cascada.spark.infra.configs..", "com.cascada.sparkconfig.domain.models..", "java..")
                 .check(moduleClasses);
     }
 

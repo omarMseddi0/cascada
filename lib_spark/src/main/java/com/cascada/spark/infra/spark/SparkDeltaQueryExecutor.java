@@ -9,7 +9,7 @@ import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
 import com.cascada.cache.domain.models.cube.CubeInterval;
 import com.cascada.cache.domain.models.cube.ExactCubeSource;
 import com.cascada.cache.domain.models.frame.ResultFrame;
-import com.cascada.spark.domain.models.SparkSessionConfig;
+import com.cascada.spark.infra.configs.models.SparkSessionConfig;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;

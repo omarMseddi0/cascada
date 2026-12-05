@@ -16,7 +16,7 @@ The cache stores columnar result frames and uses Valkey for production storage. 
 | `lib_fabric` | Kubernetes cluster configuration and lifecycle operations. |
 | `app` | Application wiring, configuration, HTTP and gRPC servers. |
 
-Each capability keeps its models, services, and ports under `domain`. Inbound adapters in `app` call inbound ports, and infrastructure in `infra` implements outbound ports. The process bootstrap assembles the capabilities and owns their lifetimes. Architecture tests verify this direction across the Maven modules.
+Business capabilities keep their models, services, and ports under `domain`. Inbound adapters in `app` call inbound ports. The SQL and Spark/Delta libraries implement cache ports and keep their adapter code and configuration under `infra`. The process bootstrap assembles the capabilities and owns their lifetimes. Architecture tests verify this direction across the Maven modules.
 
 ## Build and test
 

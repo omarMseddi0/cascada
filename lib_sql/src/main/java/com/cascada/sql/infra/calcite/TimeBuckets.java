@@ -1,7 +1,7 @@
 package com.cascada.sql.infra.calcite;
 
 import com.cascada.sql.infra.models.calcite.time.TimeBucket;
-import com.cascada.sql.domain.models.TimeDimensionMap;
+import com.cascada.sql.infra.configs.models.TimeDimensionMap;
 import java.util.Optional;
 import org.apache.calcite.sql.SqlBasicCall;
 import org.apache.calcite.sql.SqlBasicTypeNameSpec;

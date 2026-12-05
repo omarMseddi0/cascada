@@ -5,7 +5,7 @@ import com.cascada.app.infra.configs.models.EngineSettings;
 import com.cascada.spark.infra.environment.SystemEnvironmentAdapter;
 import com.cascada.spark.infra.spark.SparkDeltaQueryExecutor;
 import com.cascada.spark.infra.configs.SparkSessionConfigBuilder;
-import com.cascada.spark.domain.models.SparkSessionConfig;
+import com.cascada.spark.infra.configs.models.SparkSessionConfig;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 

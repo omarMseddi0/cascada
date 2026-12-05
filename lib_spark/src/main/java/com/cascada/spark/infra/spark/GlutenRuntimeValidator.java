@@ -1,7 +1,7 @@
 package com.cascada.spark.infra.spark;
 
 import com.cascada.spark.infra.configs.SparkSessionConfigBuilder;
-import com.cascada.spark.domain.models.SparkSessionConfig;
+import com.cascada.spark.infra.configs.models.SparkSessionConfig;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Properties;

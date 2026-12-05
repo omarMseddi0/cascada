@@ -1,4 +1,4 @@
-package com.cascada.sql.domain.models;
+package com.cascada.sql.infra.configs.models;
 
 import java.util.HashMap;
 import java.util.Locale;

@@ -1,6 +1,6 @@
-package com.cascada.sql.domain.models;
+package com.cascada.sql.infra.configs;
 
-import com.cascada.sql.domain.models.RegisteredTable;
+import com.cascada.sql.infra.configs.models.RegisteredTable;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;

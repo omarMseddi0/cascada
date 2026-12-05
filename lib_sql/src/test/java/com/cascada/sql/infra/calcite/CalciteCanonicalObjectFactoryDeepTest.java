@@ -1,7 +1,7 @@
 package com.cascada.sql.infra.calcite;
 
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
-import com.cascada.sql.domain.models.TimeDimensionMap;
+import com.cascada.sql.infra.configs.models.TimeDimensionMap;
 import com.cascada.sql.infra.exceptions.UnsupportedSqlException;
 import java.util.Set;
 import org.junit.jupiter.api.Test;

@@ -1,7 +1,7 @@
 package com.cascada.sql.infra.calcite;
 
-import com.cascada.sql.domain.models.RegisteredTable;
-import com.cascada.sql.domain.models.TableCatalog;
+import com.cascada.sql.infra.configs.models.RegisteredTable;
+import com.cascada.sql.infra.configs.TableCatalog;
 import com.cascada.sql.infra.exceptions.UnsupportedSqlException;
 import java.util.*;
 import org.apache.calcite.sql.*;

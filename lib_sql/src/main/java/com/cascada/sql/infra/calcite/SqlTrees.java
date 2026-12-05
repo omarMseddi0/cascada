@@ -1,7 +1,7 @@
 package com.cascada.sql.infra.calcite;
 
 import com.cascada.cache.domain.models.merge.AggregateFunction;
-import com.cascada.sql.domain.models.TimeDimensionMap;
+import com.cascada.sql.infra.configs.models.TimeDimensionMap;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;

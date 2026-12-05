@@ -13,7 +13,7 @@ import com.cascada.cache.domain.models.query.OrderByClause;
 import com.cascada.cache.domain.models.query.PostProcessing;
 import com.cascada.cache.domain.models.query.QueryMetadata;
 import com.cascada.cache.domain.models.time.CacheTimeConstants;
-import com.cascada.sql.domain.models.TimeDimensionMap;
+import com.cascada.sql.infra.configs.models.TimeDimensionMap;
 import com.cascada.sql.infra.exceptions.UnsupportedSqlException;
 import java.util.ArrayList;
 import java.util.List;

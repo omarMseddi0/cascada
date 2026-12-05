@@ -1,4 +1,4 @@
-package com.cascada.spark.domain.models;
+package com.cascada.spark.infra.configs.models;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

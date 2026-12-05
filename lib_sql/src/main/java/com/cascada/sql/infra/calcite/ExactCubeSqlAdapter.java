@@ -10,7 +10,7 @@ import com.cascada.cache.domain.models.cube.CubeMeasure;
 import com.cascada.cache.domain.models.cube.CubeOperation;
 import com.cascada.cache.domain.models.cube.CubeProjection;
 import com.cascada.cache.domain.models.cube.CubeSort;
-import com.cascada.sql.domain.models.TimeDimensionMap;
+import com.cascada.sql.infra.configs.models.TimeDimensionMap;
 import com.cascada.sql.infra.exceptions.UnsupportedSqlException;
 import java.util.ArrayList;
 import java.util.EnumSet;

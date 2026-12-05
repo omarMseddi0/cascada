@@ -35,9 +35,7 @@ class SparkHexagonBoundaryTest {
 
     @Test
     void sparkTypesAppearOnlyInAdapters() {
-        noClasses().that().resideInAnyPackage(
-                        "com.cascada.spark.domain..",
-                        "com.cascada.spark.application..")
+        noClasses().that().resideInAPackage("com.cascada.spark.domain..")
                 .should().dependOnClassesThat().resideInAnyPackage("org.apache.spark..", "io.delta..")
                 .because("the configuration contract must be testable without a Spark runtime")
                 .check(moduleClasses);
@@ -45,24 +43,16 @@ class SparkHexagonBoundaryTest {
 
     @Test
     void onlyTheAdapterLayerReadsTheOperatingSystem() {
-        noClasses().that().resideOutsideOfPackages("com.cascada.spark.adapter..")
+        noClasses().that().resideOutsideOfPackages("com.cascada.spark.infra.environment..")
                 .should().callMethod(System.class, "getenv", String.class)
-                .because("a pure config builder that reads the OS is not pure; that is what EnvironmentPort is for")
+                .because("environment lookup is injected into the configuration builder")
                 .check(moduleClasses);
     }
 
     @Test
     void domainDoesNotDependOnTheAdapterLayer() {
         noClasses().that().resideInAPackage("com.cascada.spark.domain..")
-                .should().dependOnClassesThat().resideInAPackage("com.cascada.spark.adapter..")
-                .check(moduleClasses);
-    }
-
-    @Test
-    void domainDoesNotDependOnApplicationPortsOrServices() {
-        noClasses().that().resideInAPackage("com.cascada.spark.domain..")
-                .should().dependOnClassesThat().resideInAPackage("com.cascada.spark.application..")
-                .because("application ports point outward from the application core, never back into domain")
+                .should().dependOnClassesThat().resideInAPackage("com.cascada.spark.infra..")
                 .check(moduleClasses);
     }
 
@@ -74,13 +64,4 @@ class SparkHexagonBoundaryTest {
                 .check(moduleClasses);
     }
 
-    @Test
-    void applicationDependsOnlyOnItsOwnTypesDomainAndTheJdk() {
-        noClasses().that().resideInAPackage("com.cascada.spark.application..")
-                .should().dependOnClassesThat().resideOutsideOfPackages(
-                        "com.cascada.spark.application..", "com.cascada.spark.domain..",
-                        // The shared Spark reference values (Gluten defaults, ports) are pure domain constants.
-                        "com.cascada.sparkconfig.domain..", "java..")
-                .check(moduleClasses);
-    }
 }

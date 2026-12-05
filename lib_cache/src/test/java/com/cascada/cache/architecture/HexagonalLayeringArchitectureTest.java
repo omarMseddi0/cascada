@@ -27,30 +27,19 @@ class HexagonalLayeringArchitectureTest {
 
     /** Domain code must not depend on application or adapter code. */
     @Test
-    void domainDoesNotDependOnApplicationOrAdapter() {
+    void domainDoesNotDependOnAdapters() {
         noClasses().that().resideInAPackage("com.cascada.cache.domain..")
-                .should().dependOnClassesThat().resideInAnyPackage(
-                        "com.cascada.cache.application..",
-                        "com.cascada.cache.adapter..")
+                .should().dependOnClassesThat().resideInAPackage("com.cascada.cache.infra..")
                 .because("the domain is the innermost ring; dependencies may only point inwards")
                 .check(moduleClasses);
     }
 
-    /** Application code reaches infrastructure only through outbound ports. */
-    @Test
-    void applicationDoesNotDependOnAnyAdapter() {
-        noClasses().that().resideInAPackage("com.cascada.cache.application..")
-                .should().dependOnClassesThat().resideInAPackage("com.cascada.cache.adapter..")
-                .because("the application layer must reach infrastructure only through its out-ports")
-                .check(moduleClasses);
-    }
-
-    /** Adapters depend on ports rather than application service implementations. */
+    /** Adapters depend on ports rather than domain service implementations. */
     @Test
     void adapterDoesNotDependOnApplicationService() {
-        noClasses().that().resideInAPackage("com.cascada.cache.adapter..")
-                .should().dependOnClassesThat().resideInAPackage("com.cascada.cache.application.service..")
-                .because("adapters depend on ports, not on application service implementations")
+        noClasses().that().resideInAPackage("com.cascada.cache.infra..")
+                .should().dependOnClassesThat().resideInAPackage("com.cascada.cache.domain.services..")
+                .because("adapters depend on ports, not on domain service implementations")
                 .check(moduleClasses);
     }
 
@@ -58,8 +47,8 @@ class HexagonalLayeringArchitectureTest {
     @Test
     void portsContainOnlyInterfaces() {
         classes().that().resideInAnyPackage(
-                        "com.cascada.cache.application.port.in..",
-                        "com.cascada.cache.application.port.out..")
+                        "com.cascada.cache.domain.ports.in..",
+                        "com.cascada.cache.domain.ports.out..")
                 .and().areTopLevelClasses()
                 .should().beInterfaces()
                 .because("a port declares a contract; anything concrete belongs in service/ or adapter/")
@@ -94,7 +83,6 @@ class HexagonalLayeringArchitectureTest {
         noClasses()
                 .should().dependOnClassesThat().resideOutsideOfPackages(
                         "com.cascada.cache.domain..",
-                        "com.cascada.cache.exception..",
                         "com.cascada.identity.domain..",
                         "java..")
                 .check(domainClasses);
@@ -109,17 +97,4 @@ class HexagonalLayeringArchitectureTest {
         assertFalse(hasFlatDomainType, "domain types must live in a cohesive domain subpackage");
     }
 
-    /** Application dependencies are limited to cache ports/domain, identity values, and the JDK. */
-    @Test
-    void applicationLayerIsFrameworkFree() {
-        noClasses().that().resideInAPackage("com.cascada.cache.application..")
-                .should().dependOnClassesThat().resideOutsideOfPackages(
-                        "com.cascada.cache.application..",
-                        "com.cascada.cache.domain..",
-                        "com.cascada.cache.exception..",
-                        "com.cascada.identity.domain..",
-                        "java..")
-                .because("application code may depend on its ports, domain, identity values, and the JDK")
-                .check(moduleClasses);
-    }
 }

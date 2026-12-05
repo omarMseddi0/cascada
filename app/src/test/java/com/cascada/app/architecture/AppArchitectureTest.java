@@ -23,53 +23,57 @@ class AppArchitectureTest {
         for (var type : platform) {
             if (type.isRecord()) {
                 org.junit.jupiter.api.Assertions.assertTrue(
-                        java.util.Arrays.asList(type.getPackageName().split("\\.")).contains("model"),
-                        () -> type.getName() + " must belong to its owning layer's model package");
+                        java.util.Arrays.asList(type.getPackageName().split("\\.")).contains("models"),
+                        () -> type.getName() + " must belong to its owning layer's models package");
             }
         }
     }
 
     @Test
     void inboundAdaptersDependOnContractsAndModels() {
-        noClasses().that().resideInAPackage("com.cascada.app.adapter.in..")
+        noClasses().that().resideInAPackage("com.cascada.app.app..")
                 .should().dependOnClassesThat().resideOutsideOfPackages(
                         "java..", "com.sun.net.httpserver..", "io.grpc..", "com.google.protobuf..",
                         "com.fasterxml.jackson..", "org.apache.parquet..", "org.apache.hadoop..",
                         "javax.annotation..", "lombok..", "com.google.common.util.concurrent..",
-                        "com.cascada.app.adapter.in..", "com.cascada.app.model..",
-                        "com.cascada.app.exception..", "com.cascada.app.concurrent..", "com.cascada.cache.exception",
-                        "com.cascada.cache.application.execution..", "com.cascada.fabric.application.port.in..", "com.cascada.fabric.domain..",
-                        "com.cascada.cache.application.port.in..", "com.cascada.cache.application.model..", "com.cascada.cache.domain..")
+                        "com.cascada.app.app..", "com.cascada.app.adapter.in.grpc.protocol..",
+                        "com.cascada.cache.domain.ports.in..", "com.cascada.cache.domain.models..",
+                        "com.cascada.cache.domain.exceptions..",
+                        "com.cascada.fabric.domain.ports.in..", "com.cascada.fabric.domain.models..",
+                        "com.cascada.fabric.domain.exceptions..")
                 .check(CLASSES);
     }
 
     @Test
     void outboundAdaptersDoNotDependOnCompositionOrServices() {
-        noClasses().that().resideInAPackage("com.cascada.app.adapter.out..")
+        noClasses().that().resideInAnyPackage("com.cascada.app.infra.execution..", "com.cascada.app.infra.kubernetes..")
                 .should().dependOnClassesThat().resideInAnyPackage(
-                        "com.cascada.app.bootstrap..", "com.cascada.cache.application.service..",
-                        "com.cascada.fabric.adapter..", "com.cascada.fabric.application.service..",
-                        "com.cascada.spark.adapter..", "com.cascada.spark.application.service..")
+                        "com.cascada.app.bootstrap..", "com.cascada.cache.domain.services..",
+                        "com.cascada.fabric.infra..", "com.cascada.fabric.domain.services..",
+                        "com.cascada.spark.infra..", "com.cascada.spark.domain.services..")
                 .check(CLASSES);
     }
 
     @Test
     void onlyCompositionRootWiresConcreteLibraryImplementations() {
-        noClasses().that().resideOutsideOfPackages("com.cascada.app.config..", "com.cascada.app.bootstrap..")
+        noClasses().that().resideOutsideOfPackages("com.cascada.app.infra.configs..", "com.cascada.app.bootstrap..")
                 .should().dependOnClassesThat().resideInAnyPackage(
-                        "com.cascada.cache.adapter..", "com.cascada.cache.application.service..",
-                        "com.cascada.fabric.adapter..", "com.cascada.fabric.application.service..",
-                        "com.cascada.spark.adapter..", "com.cascada.spark.application.configuration..",
-                        "com.cascada.sparkconfig.application.service..", "com.cascada.sql.adapter..")
+                        "com.cascada.cache.infra..", "com.cascada.cache.domain.services..",
+                        "com.cascada.fabric.infra..", "com.cascada.fabric.domain.services..",
+                        "com.cascada.spark.infra..",
+                        "com.cascada.sparkconfig.domain.services..", "com.cascada.sparkconfig.infra..",
+                        "com.cascada.sql.infra..")
                 .check(CLASSES);
     }
 
     @Test
     void settingsDoNotDependOnInfrastructure() {
-        noClasses().that().resideInAPackage("com.cascada.app.model.config..")
+        noClasses().that().resideInAPackage("com.cascada.app.infra.configs.models..")
                 .and().haveSimpleNameEndingWith("Settings")
                 .should().dependOnClassesThat().resideOutsideOfPackages(
-                        "java..", "com.cascada.app.model.config..", "com.cascada.cache.application.model.config..")
+                        "java..", "com.cascada.app.infra.configs.models..",
+                        "com.cascada.app.app.models", "com.cascada.app.app.schedulers.models",
+                        "com.cascada.cache.domain.models.config..")
                 .check(CLASSES);
     }
 }

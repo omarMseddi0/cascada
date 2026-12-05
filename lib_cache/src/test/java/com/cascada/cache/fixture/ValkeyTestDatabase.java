@@ -1,9 +1,9 @@
 package com.cascada.cache.fixture;
 
-import com.cascada.cache.adapter.out.cache.ValkeyCacheBackendAdapter;
-import com.cascada.cache.adapter.out.tracking.ValkeyQueryPopularityAdapter;
-import com.cascada.cache.application.port.out.CacheValueSerializerPort;
-import com.cascada.cache.domain.key.CacheKeyConstants;
+import com.cascada.cache.infra.cache.ValkeyCacheBackendAdapter;
+import com.cascada.cache.infra.tracking.ValkeyQueryPopularityAdapter;
+import com.cascada.cache.domain.ports.out.CacheValueSerializerPort;
+import com.cascada.cache.domain.models.key.CacheKeyConstants;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Duration;

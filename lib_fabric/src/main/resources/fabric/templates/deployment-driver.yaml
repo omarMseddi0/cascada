@@ -39,7 +39,7 @@ spec:
           containerPort: 4040
         env:
         - name: SPARK_CONFIG_PATH
-          value: ${sparkJsonMount}
+          value: /app/spark.json
         - name: CASCADA_RUN_MODE
           value: cluster
         - name: SPARK_DRIVER_HOST
@@ -47,30 +47,30 @@ spec:
         - name: HADOOP_USER_NAME
           value: hadoop
         - name: HADOOP_CONF_DIR
-          value: ${hadoopConfDir}
+          value: /opt/spark/work-dir
         volumeMounts:
         - name: spark-config-volume
-          mountPath: ${sparkJsonMount}
+          mountPath: /app/spark.json
           subPath: spark.json
           readOnly: true
         - name: spark-log4j-volume
-          mountPath: ${log4jMount}
+          mountPath: /opt/spark/conf/log4j2.properties
           subPath: log4j2.properties
           readOnly: true
         - name: spark-executor-pod-template
-          mountPath: ${podTemplateMount}
+          mountPath: /opt/spark/templates/executor-pod-template.yaml
           subPath: executor-pod-template.yaml
           readOnly: true
         - name: hadoop-config-core
-          mountPath: ${coreSiteMount}
+          mountPath: /opt/spark/work-dir/core-site.xml
           subPath: core-site.xml
           readOnly: true
         - name: hadoop-config-hdfs
-          mountPath: ${hdfsSiteMount}
+          mountPath: /opt/spark/work-dir/hdfs-site.xml
           subPath: hdfs-site.xml
           readOnly: true
         - name: hdfs-domain-socket
-          mountPath: ${dnSocketPath}
+          mountPath: /var/lib/hadoop-hdfs/dn_socket
           readOnly: false
         - name: data-volume
           mountPath: ${dataMountPath}
@@ -93,7 +93,7 @@ spec:
           name: ${hdfsSiteConfigMapName}
       - name: hdfs-domain-socket
         hostPath:
-          path: ${dnSocketPath}
+          path: /var/lib/hadoop-hdfs/dn_socket
           type: DirectoryOrCreate
       - name: data-volume
         hostPath:

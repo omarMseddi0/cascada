@@ -10,7 +10,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 /**
  * Guards the one boundary that gives this module its shape: <b>Apache Calcite may exist only inside
- * {@code adapter/}.</b>
+ * {@code infra/}.</b>
  *
  * <p>Calcite is this module's entire reason to exist and also its biggest risk. A {@code SqlNode} is
  * expressive and tempting, and the natural way to write a "helper" is to pass one around — at which point
@@ -45,7 +45,7 @@ class SqlHexagonBoundaryTest {
     void theDomainDependsOnlyOnItsOwnTypesCacheDomainTypesAndTheJdk() {
         noClasses().that().resideInAPackage("com.cascada.sql.domain..")
                 .should().dependOnClassesThat().resideOutsideOfPackages(
-                        "com.cascada.sql.domain..", "com.cascada.sql.exception..", "com.cascada.cache.domain..", "java..")
+                        "com.cascada.sql.domain..", "com.cascada.cache.domain..", "java..")
                 .check(moduleClasses);
     }
 
@@ -59,8 +59,8 @@ class SqlHexagonBoundaryTest {
     void doesNotReachIntoTheCachesServicesOrAdapters() {
         noClasses().that().resideInAPackage("com.cascada.sql..")
                 .should().dependOnClassesThat().resideInAnyPackage(
-                        "com.cascada.cache.application.service..",
-                        "com.cascada.cache.adapter..")
+                        "com.cascada.cache.domain.services..",
+                        "com.cascada.cache.infra..")
                 .because("this module implements the cache's ports; it must not know how the cache is built")
                 .check(moduleClasses);
     }

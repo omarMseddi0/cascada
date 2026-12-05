@@ -1,9 +1,9 @@
 package com.cascada.sql.simulation;
 
-import com.cascada.cache.application.port.out.QueryExecutorPort;
-import com.cascada.cache.domain.frame.ColumnType;
-import com.cascada.cache.domain.frame.ResultFrame;
-import com.cascada.cache.domain.frame.ResultFrameBuilder;
+import com.cascada.cache.domain.ports.out.QueryExecutorPort;
+import com.cascada.cache.domain.models.frame.ColumnType;
+import com.cascada.cache.domain.models.frame.ResultFrame;
+import com.cascada.cache.domain.models.frame.ResultFrameBuilder;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;

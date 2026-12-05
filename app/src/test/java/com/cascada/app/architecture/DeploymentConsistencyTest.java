@@ -1,6 +1,6 @@
 package com.cascada.app.architecture;
 
-import com.cascada.sparkconfig.domain.SparkReference;
+import com.cascada.sparkconfig.domain.models.SparkReference;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;

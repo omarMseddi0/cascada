@@ -77,7 +77,7 @@ data:
       </property>
       <property>
         <name>dfs.domain.socket.path</name>
-        <value>${dnSocketPath}/dn.sock</value>
+        <value>/var/lib/hadoop-hdfs/dn_socket/dn.sock</value>
       </property>
     </configuration>
 ---
@@ -100,7 +100,7 @@ data:
       </property>
       <property>
         <name>dfs.domain.socket.path</name>
-        <value>${dnSocketPath}</value>
+        <value>/var/lib/hadoop-hdfs/dn_socket</value>
       </property>
       <property>
         <name>dfs.client.use.datanode.hostname</name>
@@ -134,18 +134,18 @@ data:
         - name: HADOOP_USER_NAME
           value: hadoop
         - name: HADOOP_CONF_DIR
-          value: ${hadoopConfDir}
+          value: /opt/spark/work-dir
         volumeMounts:
         - name: hadoop-config-core
-          mountPath: ${coreSiteMount}
+          mountPath: /opt/spark/work-dir/core-site.xml
           subPath: core-site.xml
           readOnly: true
         - name: hadoop-config-hdfs
-          mountPath: ${hdfsSiteMount}
+          mountPath: /opt/spark/work-dir/hdfs-site.xml
           subPath: hdfs-site.xml
           readOnly: true
         - name: hdfs-domain-socket
-          mountPath: ${dnSocketPath}
+          mountPath: /var/lib/hadoop-hdfs/dn_socket
           readOnly: false
         - name: data-volume
           mountPath: ${dataMountPath}
@@ -159,7 +159,7 @@ data:
           name: ${hdfsSiteConfigMapName}
       - name: hdfs-domain-socket
         hostPath:
-          path: ${dnSocketPath}
+          path: /var/lib/hadoop-hdfs/dn_socket
           type: DirectoryOrCreate
       - name: data-volume
         hostPath:
@@ -201,7 +201,7 @@ data:
       "spark.kubernetes.authenticate.driver.serviceAccountName": "${serviceAccountName}",
       "spark.kubernetes.authenticate.executor.serviceAccountName": "${serviceAccountName}",
       "spark.kubernetes.executor.podNamePrefix": "${podNamePrefix}",
-      "spark.kubernetes.executor.podTemplateFile": "${podTemplateMount}",
+      "spark.kubernetes.executor.podTemplateFile": "/opt/spark/templates/executor-pod-template.yaml",
       "spark.scheduler.mode": "FAIR",
     "spark.scheduler.allocation.file": "/opt/spark/conf/fairscheduler.xml",
     "spark.executor.extraJavaOptions": "--enable-native-access=ALL-UNNAMED -Dio.netty.tryReflectionSetAccessible=true --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED --add-opens=java.base/java.util.zip=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/sun.util.calendar=ALL-UNNAMED",
@@ -224,7 +224,7 @@ data:
       "spark.dynamicAllocation.executorIdleTimeout": "60s",
       "spark.hadoop.fs.defaultFS": "${hdfsDefaultFs}",
     "spark.hadoop.dfs.client.read.shortcircuit": "true",
-      "spark.hadoop.dfs.domain.socket.path": "${dnSocketPath}/dn.sock",
+      "spark.hadoop.dfs.domain.socket.path": "/var/lib/hadoop-hdfs/dn_socket/dn.sock",
       "spark.sql.parquet.compression.codec": "snappy",
       "spark.databricks.delta.autoOptimize.optimizeWrite": "true",
       "spark.databricks.delta.autoOptimize.autoCompact": "true",
@@ -328,7 +328,7 @@ spec:
         - name: JAVA_TOOL_OPTIONS
           value: "-Xmx${driverMemory} --enable-native-access=ALL-UNNAMED -Dio.netty.tryReflectionSetAccessible=true --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED --add-opens=java.base/java.util.zip=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/sun.util.calendar=ALL-UNNAMED"
         - name: SPARK_CONFIG_PATH
-          value: ${sparkJsonMount}
+          value: /app/spark.json
         - name: CASCADA_CONFIG_PATH
           value: /app/application.json
         - name: CASCADA_TIME_COLUMN
@@ -352,10 +352,10 @@ spec:
         - name: HADOOP_USER_NAME
           value: hadoop
         - name: HADOOP_CONF_DIR
-          value: ${hadoopConfDir}
+          value: /opt/spark/work-dir
         volumeMounts:
         - name: spark-config-volume
-          mountPath: ${sparkJsonMount}
+          mountPath: /app/spark.json
           subPath: spark.json
           readOnly: true
         - name: spark-config-volume
@@ -363,7 +363,7 @@ spec:
           subPath: application.json
           readOnly: true
         - name: spark-log4j-volume
-          mountPath: ${log4jMount}
+          mountPath: /opt/spark/conf/log4j2.properties
           subPath: log4j2.properties
           readOnly: true
         - name: spark-log4j-volume
@@ -371,19 +371,19 @@ spec:
           subPath: fairscheduler.xml
           readOnly: true
         - name: spark-executor-pod-template
-          mountPath: ${podTemplateMount}
+          mountPath: /opt/spark/templates/executor-pod-template.yaml
           subPath: executor-pod-template.yaml
           readOnly: true
         - name: hadoop-config-core
-          mountPath: ${coreSiteMount}
+          mountPath: /opt/spark/work-dir/core-site.xml
           subPath: core-site.xml
           readOnly: true
         - name: hadoop-config-hdfs
-          mountPath: ${hdfsSiteMount}
+          mountPath: /opt/spark/work-dir/hdfs-site.xml
           subPath: hdfs-site.xml
           readOnly: true
         - name: hdfs-domain-socket
-          mountPath: ${dnSocketPath}
+          mountPath: /var/lib/hadoop-hdfs/dn_socket
           readOnly: false
         - name: data-volume
           mountPath: ${dataMountPath}
@@ -406,7 +406,7 @@ spec:
           name: ${hdfsSiteConfigMapName}
       - name: hdfs-domain-socket
         hostPath:
-          path: ${dnSocketPath}
+          path: /var/lib/hadoop-hdfs/dn_socket
           type: DirectoryOrCreate
       - name: data-volume
         hostPath:

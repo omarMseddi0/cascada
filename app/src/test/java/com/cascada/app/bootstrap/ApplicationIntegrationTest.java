@@ -1,21 +1,21 @@
 package com.cascada.app.bootstrap;
 
 import com.cascada.app.adapter.in.grpc.protocol.*;
-import com.cascada.app.config.*;
-import com.cascada.app.config.CascadaEngineFactory;
-import com.cascada.app.model.config.ApplicationSettings;
-import com.cascada.app.model.config.EngineSettings;
-import com.cascada.app.model.config.ServerSettings;
-import com.cascada.app.model.config.TableSettings;
-import com.cascada.app.model.config.WarmingSettings;
-import com.cascada.cache.application.model.config.CacheExecutionConfiguration;
-import com.cascada.cache.domain.frame.*;
-import com.cascada.cache.domain.frame.ColumnType;
-import com.cascada.cache.domain.frame.ResultFrame;
+import com.cascada.app.infra.configs.*;
+import com.cascada.app.infra.configs.CascadaEngineFactory;
+import com.cascada.app.infra.configs.models.ApplicationSettings;
+import com.cascada.app.infra.configs.models.EngineSettings;
+import com.cascada.app.app.models.ServerSettings;
+import com.cascada.app.infra.configs.models.TableSettings;
+import com.cascada.app.app.schedulers.models.WarmingSettings;
+import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
+import com.cascada.cache.domain.models.frame.*;
+import com.cascada.cache.domain.models.frame.ColumnType;
+import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.fixture.ValkeyTestDatabase;
-import com.cascada.fabric.adapter.out.manifest.ClusterManifestRenderer;
-import com.cascada.fabric.application.port.out.ClusterOrchestratorPort;
-import com.cascada.fabric.application.service.ClusterLifecycleService;
+import com.cascada.fabric.infra.manifest.ClusterManifestRenderer;
+import com.cascada.fabric.domain.ports.out.ClusterOrchestratorPort;
+import com.cascada.fabric.domain.services.ClusterLifecycleService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.grpc.*;
 import java.net.URI;
@@ -77,6 +77,11 @@ class ApplicationIntegrationTest {
             try {
                 var cache = CacheServiceGrpc.newBlockingStub(channel).withDeadlineAfter(5, TimeUnit.SECONDS);
                 assertThat(cache.measureCache(EmptyRequest.getDefaultInstance()).getBucketCount()).isEqualTo(1);
+                var badPrefix = post(client, runtime.httpPort(), "/cache/flush", "{\"prefix\":\"other:\"}");
+                assertThat(badPrefix.statusCode()).isEqualTo(400);
+                assertThat(JSON.readTree(badPrefix.body()).get("error").asText())
+                        .isEqualTo("prefix must select Cascada bucket keys (QC:V4:)");
+                assertThat(cache.measureCache(EmptyRequest.getDefaultInstance()).getBucketCount()).isEqualTo(1);
                 assertThat(cache.flushCache(FlushCacheRequest.getDefaultInstance()).getBucketsPurged()).isEqualTo(1);
                 var query = QueryServiceGrpc.newBlockingStub(channel).withDeadlineAfter(5, TimeUnit.SECONDS).query(QueryRequest.newBuilder()
                         .setSql("SELECT SUM(bytes) AS n FROM traffic WHERE ts >= 0 AND ts <= 86399").build());
@@ -86,6 +91,17 @@ class ApplicationIntegrationTest {
                 assertThat(clusters.changeCluster(ClusterRequest.newBuilder().setOperation(ClusterOperation.DEPLOY).build()).getResourcesCount()).isEqualTo(1);
                 clusters.changeCluster(ClusterRequest.newBuilder().setOperation(ClusterOperation.STOP).build());
                 assertThat(post(client, runtime.httpPort(), "/cluster/start", "{}").statusCode()).isEqualTo(200);
+                var invalid = post(client, runtime.httpPort(), "/cluster/start",
+                        "{\"CASCADA_EXECUTOR_CORES\":\"invalid\"}");
+                assertThat(invalid.statusCode()).isEqualTo(400);
+                assertThat(JSON.readTree(invalid.body()).get("error").asText()).isEqualTo("Invalid cluster settings");
+                var invalidRequest = ClusterRequest.newBuilder().setOperation(ClusterOperation.START)
+                        .putSettings("CASCADA_EXECUTOR_CORES", "invalid").build();
+                assertThatThrownBy(() -> clusters.changeCluster(invalidRequest))
+                        .isInstanceOfSatisfying(StatusRuntimeException.class, failure -> {
+                            assertThat(failure.getStatus().getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+                            assertThat(failure.getStatus().getDescription()).isEqualTo("Invalid cluster settings");
+                        });
                 assertThat(clusterActions).containsExactly("deploy", "scale=0", "scale=1");
                 assertThat(cache.flushCache(FlushCacheRequest.getDefaultInstance()).getBucketsPurged()).isZero();
             } finally { channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS); }

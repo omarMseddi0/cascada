@@ -16,6 +16,8 @@ The cache stores columnar result frames and uses Valkey for production storage. 
 | `lib_fabric` | Kubernetes cluster configuration and lifecycle operations. |
 | `app` | Application wiring, configuration, HTTP and gRPC servers. |
 
+Each capability keeps its models, services, and ports under `domain`. Inbound adapters in `app` call inbound ports, and infrastructure in `infra` implements outbound ports. The process bootstrap assembles the capabilities and owns their lifetimes. Architecture tests verify this direction across the Maven modules.
+
 ## Build and test
 
 Set `JAVA_HOME` to JDK 21 before running Maven. The reactor requires Java 21 to match the deployment runtime. From the repository root:

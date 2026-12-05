@@ -1,7 +1,7 @@
 package com.cascada.app.bootstrap;
 
-import com.cascada.app.model.config.EngineSettings;
-import com.cascada.cache.domain.frame.ResultFrame;
+import com.cascada.app.infra.configs.models.EngineSettings;
+import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.fixture.ValkeyTestDatabase;
 import java.net.ServerSocket;
 import java.net.URI;

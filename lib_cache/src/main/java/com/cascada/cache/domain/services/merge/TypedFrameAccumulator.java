@@ -70,7 +70,9 @@ public final class TypedFrameAccumulator {
                 .orElseThrow(() -> new IllegalArgumentException("partitionCount must be > 0"));
         this.partitionExecutor = Objects.requireNonNull(partitionExecutor, "partitionExecutor");
         ResultFrameBuilder descriptor = ResultFrame.builder();
-        for (String column : inputSchema.columnNames()) descriptor.column(column, inputSchema.columnType(column));
+        for (String column : inputSchema.columnNames()) {
+            descriptor.column(column, inputSchema.columnType(column));
+        }
         this.schema = descriptor.build();
         this.dimensions = List.copyOf(dimensions);
         measures = selectMeasures(schema, dimensions, functions);
@@ -189,7 +191,9 @@ public final class TypedFrameAccumulator {
             ResultFrameBuilder output = ResultFrame.builder().expectedRows(orderedGroups.length);
             outputSchema.columnNames().forEach(name -> output.column(name, outputSchema.columnType(name)));
             for (int row = 0; row < orderedGroups.length; row++) {
-                if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+                if ((row & 1023) == 0) {
+                    QueryCancellation.requireCurrentActive();
+                }
                 long entry = orderedGroups[row];
                 appender.append(output, partitionOf(entry), groupOf(entry));
             }
@@ -202,7 +206,9 @@ public final class TypedFrameAccumulator {
             int start = output.startRow(index), end = output.endRow(index);
             work[index] = CompletableFuture.runAsync(QueryExecutionScope.propagate(() -> {
                 for (int row = start; row < end; row++) {
-                    if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+                    if ((row & 1023) == 0) {
+                        QueryCancellation.requireCurrentActive();
+                    }
                     long entry = orderedGroups[row];
                     appender.append(writer, partitionOf(entry), groupOf(entry));
                 }
@@ -299,7 +305,9 @@ public final class TypedFrameAccumulator {
         for (int partition = 0; partition < sortedPartitions.size(); partition++) {
             bounds[partition + 1] = Math.addExact(bounds[partition], sortedPartitions.get(partition).length);
         }
-        if (bounds[bounds.length - 1] < 65_536) return mergeSmallPartitions(sortedPartitions, bounds[bounds.length - 1]);
+        if (bounds[bounds.length - 1] < 65_536) {
+            return mergeSmallPartitions(sortedPartitions, bounds[bounds.length - 1]);
+        }
         long[] source = new long[bounds[bounds.length - 1]];
         for (int partition = 0; partition < sortedPartitions.size(); partition++) {
             int[] ids = sortedPartitions.get(partition);
@@ -318,7 +326,9 @@ public final class TypedFrameAccumulator {
                 int middle = bounds[(int) Math.min(first + width, sortedPartitions.size())];
                 int end = bounds[(int) Math.min(first + width * 2, sortedPartitions.size())];
                 int length = end - start;
-                if (length == 0) continue;
+                if (length == 0) {
+                    continue;
+                }
                 int chunks = Math.max(1, (int) Math.min(partitions.size(),
                         ((long) length * partitions.size() + source.length - 1) / source.length));
                 for (int chunk = 0; chunk < chunks; chunk++) {
@@ -362,7 +372,9 @@ public final class TypedFrameAccumulator {
         int left = start + firstLeft, leftEnd = start + lastLeft;
         int right = middle + from - firstLeft, rightEnd = middle + to - lastLeft;
         for (int row = start + from; row < start + to; row++) {
-            if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+            if ((row & 1023) == 0) {
+                QueryCancellation.requireCurrentActive();
+            }
             output[row] = right == rightEnd || (left < leftEnd && compareEntries(input[left], input[right]) <= 0)
                     ? input[left++] : input[right++];
         }
@@ -412,8 +424,12 @@ public final class TypedFrameAccumulator {
         try {
             work.join();
         } catch (CompletionException failure) {
-            if (failure.getCause() instanceof RuntimeException partitionFailure) throw partitionFailure;
-            if (failure.getCause() instanceof Error partitionError) throw partitionError;
+            if (failure.getCause() instanceof RuntimeException partitionFailure) {
+                throw partitionFailure;
+            }
+            if (failure.getCause() instanceof Error partitionError) {
+                throw partitionError;
+            }
             throw failure;
         }
     }

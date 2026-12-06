@@ -1,15 +1,15 @@
 package com.cascada.sql.infra.calcite;
 
-import com.cascada.cache.domain.models.cube.CubePredicateType;
-import com.cascada.cache.domain.ports.out.ExactCubeSqlPort;
-import com.cascada.cache.domain.models.cube.ExactCubeQuery;
 import com.cascada.cache.domain.models.cube.CubeInterval;
 import com.cascada.cache.domain.models.cube.CubeKeyFilter;
 import com.cascada.cache.domain.models.cube.CubeKeyFilterOperator;
 import com.cascada.cache.domain.models.cube.CubeMeasure;
 import com.cascada.cache.domain.models.cube.CubeOperation;
+import com.cascada.cache.domain.models.cube.CubePredicateType;
 import com.cascada.cache.domain.models.cube.CubeProjection;
 import com.cascada.cache.domain.models.cube.CubeSort;
+import com.cascada.cache.domain.models.cube.ExactCubeQuery;
+import com.cascada.cache.domain.ports.out.ExactCubeSqlPort;
 import com.cascada.sql.infra.configs.models.TimeDimensionMap;
 import com.cascada.sql.infra.exceptions.UnsupportedSqlException;
 import java.util.ArrayList;
@@ -34,6 +34,7 @@ import org.apache.calcite.sql.SqlOrderBy;
 import org.apache.calcite.sql.SqlSelect;
 import org.apache.calcite.sql.SqlSelectKeyword;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.sql.util.SqlShuttle;
 
 /** Proves one aggregate over a registered relation, optionally directly below an outer SELECT. */
 public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
@@ -52,7 +53,9 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
 
     @Override
     public Optional<ExactCubeQuery> recognize(String physicalSql) {
-        if (physicalSql.contains("${")) return Optional.empty();
+        if (physicalSql.contains("${")) {
+            return Optional.empty();
+        }
         try {
             return Optional.of(extract(physicalSql));
         } catch (IllegalArgumentException | ArithmeticException | UnsupportedSqlException ineligible) {
@@ -64,16 +67,22 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
     public Optional<String> ordinarySource(String physicalSql) {
         try {
             SqlNode root = CalciteSql.parseQuery(physicalSql);
-            if (root instanceof SqlOrderBy order) root = order.query;
-            if (!(root instanceof SqlSelect select)) return Optional.empty();
+            if (root instanceof SqlOrderBy order) {
+                root = order.query;
+            }
+            if (!(root instanceof SqlSelect select)) {
+                return Optional.empty();
+            }
             SqlNode from = select.getFrom();
             if (from instanceof SqlCall alias && alias.getKind() == SqlKind.AS && alias.operandCount() != 2) {
                 return Optional.empty();
             }
-            if (!(SqlTrees.stripAlias(from) instanceof SqlIdentifier id)
-                    || id.names.size() != 2 || !id.names.getFirst().equalsIgnoreCase("delta")
-                    || !paths.contains(id.names.getLast())) return Optional.empty();
-            return Optional.of(id.names.getLast());
+            if (!(SqlTrees.stripAlias(from) instanceof SqlIdentifier identifier)
+                    || identifier.names.size() != 2 || !identifier.names.getFirst().equalsIgnoreCase("delta")
+                    || !paths.contains(identifier.names.getLast())) {
+                return Optional.empty();
+            }
+            return Optional.of(identifier.names.getLast());
         } catch (UnsupportedSqlException unsupported) {
             return Optional.empty();
         }
@@ -92,26 +101,30 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         var relations = new ExactCubeRelations(root);
         // Try the top-level aggregate first so ordinary hits need no graph traversal.
         if (body instanceof SqlSelect select) {
-            var direct = candidate(root, relations, select, true, outerToken);
-            if (direct != null) return direct;
+            var topLevelAggregate = candidate(root, relations, select, true, outerToken);
+            if (topLevelAggregate != null) {
+                return topLevelAggregate;
+            }
         }
         for (SqlSelect select : relations.aggregates()) {
-            var nested = candidate(root, relations, select, select == body, outerToken);
-            if (nested != null) return nested;
+            var nestedAggregate = candidate(root, relations, select, select == body, outerToken);
+            if (nestedAggregate != null) {
+                return nestedAggregate;
+            }
         }
         throw new IllegalArgumentException("no independent aggregate relation");
     }
 
-    private ExactCubeQuery candidate(SqlNode root, ExactCubeRelations relations, SqlSelect inner, boolean direct,
+    private ExactCubeQuery candidate(SqlNode root, ExactCubeRelations relations, SqlSelect inner, boolean topLevel,
                                      String outerToken) {
         try {
-            return aggregate(root, relations, inner, direct, outerToken);
+            return aggregate(root, relations, inner, topLevel, outerToken);
         } catch (IllegalArgumentException | ArithmeticException | UnsupportedSqlException ineligible) {
             return null;
         }
     }
 
-    private ExactCubeQuery aggregate(SqlNode root, ExactCubeRelations relations, SqlSelect inner, boolean direct,
+    private ExactCubeQuery aggregate(SqlNode root, ExactCubeRelations relations, SqlSelect inner, boolean topLevel,
                                      String outerToken) {
         require(coreSelect(inner) && !inner.isDistinct() && inner.getHaving() == null);
         SqlNode from = inner.getFrom();
@@ -120,14 +133,14 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         String qualifier = from == unaliased ? null : simple(((SqlCall) from).operand(1));
         var conjuncts = new ArrayList<SqlNode>();
         String path = relations.sourcePath(inner, (filter, filterQualifier) -> {
-            var layer = new ArrayList<SqlNode>();
-            flatten(filter, layer);
-            var binder = new org.apache.calcite.sql.util.SqlShuttle() {
-                @Override public SqlNode visit(SqlIdentifier id) {
-                    return new SqlIdentifier(column(id, filterQualifier), id.getParserPosition());
+            var filterTerms = new ArrayList<SqlNode>();
+            flatten(filter, filterTerms);
+            var binder = new SqlShuttle() {
+                @Override public SqlNode visit(SqlIdentifier identifier) {
+                    return new SqlIdentifier(column(identifier, filterQualifier), identifier.getParserPosition());
                 }
             };
-            for (SqlNode term : layer) {
+            for (SqlNode term : filterTerms) {
                 require(predicate(term));
                 conjuncts.add(term.accept(binder));
             }
@@ -143,9 +156,13 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
             var bound = TimeBoundClassifier.classify(node, timeDimensions);
             if (bound != null) {
                 for (SqlNode operand : ((SqlCall) node).getOperandList()) {
-                    if (operand instanceof SqlIdentifier id) require(id.getSimple().equals(timeColumn));
+                    if (operand instanceof SqlIdentifier identifier) {
+                        require(identifier.getSimple().equals(timeColumn));
+                    }
                 }
-                if (bound.start() != null) lower = lower == null ? bound.start() : Math.max(lower, bound.start());
+                if (bound.start() != null) {
+                    lower = lower == null ? bound.start() : Math.max(lower, bound.start());
+                }
                 if (bound.end() != null) {
                     long end = Math.incrementExact(bound.end());
                     upper = upper == null ? end : Math.min(upper, end);
@@ -159,12 +176,14 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
             else keyFilters.add(keyFilter);
         }
         require(lower != null && upper != null);
-        var projectedKeys = new HashMap<String, String>();
+        var keyColumnsByAlias = new HashMap<String, String>();
         for (SqlNode item : inner.getSelectList()) {
-            if (item.getKind() == SqlKind.AS && SqlTrees.unaliased(item) instanceof SqlIdentifier id) {
+            if (item.getKind() == SqlKind.AS && SqlTrees.unaliased(item) instanceof SqlIdentifier identifier) {
                 String alias = SqlTrees.outputName(item);
-                String original = column(id, qualifier);
-                if (!alias.equals(original)) projectedKeys.put(alias, original);
+                String original = column(identifier, qualifier);
+                if (!alias.equals(original)) {
+                    keyColumnsByAlias.put(alias, original);
+                }
             }
         }
         var groupAliases = new HashSet<String>();
@@ -172,9 +191,9 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         if (inner.getGroup() != null) {
             for (SqlNode key : inner.getGroup()) {
                 String name = column(key, qualifier);
-                if (((SqlIdentifier) key).isSimple() && projectedKeys.containsKey(name)) {
+                if (((SqlIdentifier) key).isSimple() && keyColumnsByAlias.containsKey(name)) {
                     groupAliases.add(name);
-                    name = projectedKeys.get(name);
+                    name = keyColumnsByAlias.get(name);
                 }
                 require(!name.equals(timeColumn) && !grain.contains(name));
                 grain.add(name);
@@ -202,8 +221,12 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
                 column = column(aggregate.operand(0), qualifier);
                 require(input == null || input.equals(column));
                 input = column;
-                if (operation != CubeOperation.COUNT) measures.add(CubeMeasure.SUM);
-                if (operation != CubeOperation.SUM) measures.add(CubeMeasure.COUNT);
+                if (operation != CubeOperation.COUNT) {
+                    measures.add(CubeMeasure.SUM);
+                }
+                if (operation != CubeOperation.SUM) {
+                    measures.add(CubeMeasure.COUNT);
+                }
             }
             require(label.matches("[A-Za-z_][A-Za-z_0-9]*") && labels.add(label.toLowerCase(Locale.ROOT)));
             projections.add(new CubeProjection(operation, column, label));
@@ -212,7 +235,7 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         SqlNodeList sort = inner.getOrderList();
         SqlNode fetch = inner.getFetch();
         require(inner.getOffset() == null);
-        if (direct && root instanceof SqlOrderBy ordered) {
+        if (topLevel && root instanceof SqlOrderBy ordered) {
             require(ordered.offset == null);
             fetch = ordered.fetch;
             sort = ordered.orderList;
@@ -220,9 +243,9 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         List<CubeSort> order = sorts(sort, projections);
         Integer limit = fetch == null ? null : Math.toIntExact(number(fetch));
         require(limit == null || limit >= 0 && !order.isEmpty());
-        require(direct || (order.isEmpty() && limit == null));
+        require(topLevel || (order.isEmpty() && limit == null));
 
-        String outerSql = direct ? null : relations.statement(path, inner, outerToken);
+        String outerSql = topLevel ? null : relations.statement(path, inner, outerToken);
         return new ExactCubeQuery(path, timeColumn, new CubeInterval(lower, upper),
                 String.join(" AND ", predicates.stream().map(p -> "(" + p + ")").toList()),
                 predicateTypes, allKeyFilters ? List.copyOf(keyFilters) : List.of(),
@@ -244,8 +267,8 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
     }
 
     private static void predicateTypes(SqlNode node, Map<String, CubePredicateType> types) {
-        if (node instanceof SqlIdentifier id) {
-            requireType(types, id, CubePredicateType.BOOLEAN);
+        if (node instanceof SqlIdentifier identifier) {
+            requireType(types, identifier, CubePredicateType.BOOLEAN);
             return;
         }
         if (node instanceof SqlLiteral literal) {
@@ -284,26 +307,36 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         }
     }
 
-    private static void requireType(Map<String, CubePredicateType> types, SqlIdentifier id, CubePredicateType required) {
-        types.merge(id.getSimple(), required, (previous, next) -> {
-            if (previous == CubePredicateType.ANY) return next;
+    private static void requireType(Map<String, CubePredicateType> types, SqlIdentifier identifier, CubePredicateType required) {
+        types.merge(identifier.getSimple(), required, (previous, next) -> {
+            if (previous == CubePredicateType.ANY) {
+                return next;
+            }
             require(next == CubePredicateType.ANY || previous == next);
             return previous;
         });
     }
 
     private static CubeKeyFilter keyFilter(SqlNode node) {
-        if (!(node instanceof SqlCall call)) return null;
+        if (!(node instanceof SqlCall call)) {
+            return null;
+        }
         SqlNode left = call.operand(0);
         if (call.getKind() == SqlKind.IS_NULL || call.getKind() == SqlKind.IS_NOT_NULL) {
-            if (!(left instanceof SqlIdentifier column)) return null;
+            if (!(left instanceof SqlIdentifier column)) {
+                return null;
+            }
             var operator = call.getKind() == SqlKind.IS_NULL ? CubeKeyFilterOperator.IS_NULL : CubeKeyFilterOperator.IS_NOT_NULL;
             return new CubeKeyFilter(column.getSimple(), operator, null);
         }
-        if (call.operandCount() != 2) return null;
+        if (call.operandCount() != 2) {
+            return null;
+        }
         SqlNode right = call.operand(1);
         boolean reversed = right instanceof SqlIdentifier;
-        if (!((reversed ? right : left) instanceof SqlIdentifier column)) return null;
+        if (!((reversed ? right : left) instanceof SqlIdentifier column)) {
+            return null;
+        }
         SqlNode value = reversed ? left : right;
         if (call.getKind() == SqlKind.EQUALS && value instanceof SqlCharStringLiteral literal
                 && literal.getNlsString().getCharsetName() == null
@@ -312,7 +345,9 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
             return new CubeKeyFilter(column.getSimple(), CubeKeyFilterOperator.STRING_EQUALS,
                     literal.getNlsString().getValue());
         }
-        if (!(value instanceof SqlNumericLiteral literal) || !literal.isInteger()) return null;
+        if (!(value instanceof SqlNumericLiteral literal) || !literal.isInteger()) {
+            return null;
+        }
         var operator = switch (call.getKind()) {
             case EQUALS -> CubeKeyFilterOperator.INTEGER_EQUALS;
             case NOT_EQUALS -> CubeKeyFilterOperator.INTEGER_NOT_EQUALS;
@@ -329,15 +364,21 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
     }
 
     private static boolean predicate(SqlNode node) {
-        if (node instanceof SqlIdentifier id) return !id.isStar();
-        if (node instanceof SqlLiteral) return true;
+        if (node instanceof SqlIdentifier identifier) {
+            return !identifier.isStar();
+        }
+        if (node instanceof SqlLiteral) {
+            return true;
+        }
         return node instanceof SqlCall call && PREDICATES.contains(call.getKind())
                 && call.getOperandList().stream().allMatch(ExactCubeSqlAdapter::predicate);
     }
 
     private static List<CubeSort> sorts(SqlNodeList nodes, List<CubeProjection> projections) {
         var result = new ArrayList<CubeSort>();
-        if (nodes == null) return result;
+        if (nodes == null) {
+            return result;
+        }
         for (SqlNode node : nodes) {
             Boolean nullsFirst = null;
             if (node.getKind() == SqlKind.NULLS_FIRST || node.getKind() == SqlKind.NULLS_LAST) {
@@ -345,7 +386,9 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
                 node = ((SqlCall) node).operand(0);
             }
             boolean descending = node.getKind() == SqlKind.DESCENDING;
-            if (descending) node = ((SqlCall) node).operand(0);
+            if (descending) {
+                node = ((SqlCall) node).operand(0);
+            }
             String label = simple(node);
             require(projections.stream().anyMatch(p -> p.label().equals(label)));
             result.add(new CubeSort(label, descending, nullsFirst == null ? !descending : nullsFirst));
@@ -355,10 +398,12 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
 
     private static String column(SqlNode node, String qualifier) {
         require(node instanceof SqlIdentifier);
-        var id = (SqlIdentifier) node;
-        if (id.isSimple()) return simple(id);
-        require(id.names.size() == 2 && qualifier != null && qualifier.equals(id.names.getFirst()));
-        return simple(new SqlIdentifier(id.names.getLast(), id.getParserPosition()));
+        var identifier = (SqlIdentifier) node;
+        if (identifier.isSimple()) {
+            return simple(identifier);
+        }
+        require(identifier.names.size() == 2 && qualifier != null && qualifier.equals(identifier.names.getFirst()));
+        return simple(new SqlIdentifier(identifier.names.getLast(), identifier.getParserPosition()));
     }
 
     private static String simple(SqlNode node) {
@@ -374,6 +419,8 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
     }
 
     private static void require(boolean condition) {
-        if (!condition) throw new IllegalArgumentException("unsupported exact aggregate SQL");
+        if (!condition) {
+            throw new IllegalArgumentException("unsupported exact aggregate SQL");
+        }
     }
 }

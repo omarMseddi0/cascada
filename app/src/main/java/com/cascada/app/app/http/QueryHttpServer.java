@@ -1,11 +1,11 @@
 package com.cascada.app.app.http;
 
-import com.cascada.app.app.encoding.QueryResponseEncoder;
-import com.cascada.app.app.models.api.ParquetResult;
 import com.cascada.app.app.concurrent.RequestExecutor;
+import com.cascada.app.app.encoding.QueryResponseEncoder;
+import com.cascada.app.app.exceptions.InvalidRequestException;
 import com.cascada.app.app.models.ServerSettings;
 import com.cascada.app.app.models.api.ApiFailure;
-import com.cascada.app.app.exceptions.InvalidRequestException;
+import com.cascada.app.app.models.api.ParquetResult;
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
 import com.cascada.cache.domain.ports.in.ExecuteLogicalQueryUseCase;
 import com.cascada.cache.domain.ports.in.FlushCacheUseCase;
@@ -13,11 +13,14 @@ import com.cascada.cache.domain.ports.in.MeasureCacheSizeUseCase;
 import com.cascada.cache.domain.ports.in.WarmCacheUseCase;
 import com.cascada.fabric.domain.models.ClusterChange;
 import com.cascada.fabric.domain.ports.in.ChangeClusterUseCase;
-import com.sun.net.httpserver.*;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.*;
+import java.util.concurrent.RejectedExecutionException;
 
 /** Transport binding only; query, cache and cluster operations use their existing inbound ports. */
 public final class QueryHttpServer implements AutoCloseable {
@@ -41,8 +44,11 @@ public final class QueryHttpServer implements AutoCloseable {
         server.setExecutor(Runnable::run);
         server.createContext("/health", exchange -> {
             try (exchange) {
-                if (!exchange.getRequestURI().getPath().equals("/health")) exchange.sendResponseHeaders(404, -1);
-                else HttpJson.send(exchange, Map.of("status", "up"));
+                if (!exchange.getRequestURI().getPath().equals("/health")) {
+                    exchange.sendResponseHeaders(404, -1);
+                    return;
+                }
+                HttpJson.send(exchange, Map.of("status", "up"));
             }
         });
         route("/query", "POST", this::query);
@@ -58,7 +64,7 @@ public final class QueryHttpServer implements AutoCloseable {
     public void bindClusterLifecycle(ChangeClusterUseCase clusters) {
         var routes = new ClusterHttpEndpoints(clusters);
         for (ClusterChange operation : ClusterChange.values()) {
-            route("/cluster/" + operation.name().toLowerCase(java.util.Locale.ROOT), "POST",
+            route("/cluster/" + operation.name().toLowerCase(Locale.ROOT), "POST",
                     exchange -> routes.change(exchange, operation));
         }
     }
@@ -66,44 +72,65 @@ public final class QueryHttpServer implements AutoCloseable {
     private void route(String path, String method, HttpHandler operation) {
         server.createContext(path, exchange -> {
             if (!exchange.getRequestURI().getPath().equals(path)) {
-                try (exchange) { exchange.sendResponseHeaders(404, -1); }
+                try (exchange) {
+                    exchange.sendResponseHeaders(404, -1);
+                }
                 return;
             }
             if (!exchange.getRequestMethod().equals(method)) {
-                try (exchange) { exchange.getResponseHeaders().set("Allow", method); exchange.sendResponseHeaders(405, -1); }
+                try (exchange) {
+                    exchange.getResponseHeaders().set("Allow", method);
+                    exchange.sendResponseHeaders(405, -1);
+                }
                 return;
             }
             QueryCancellation cancellation = new QueryCancellation();
-            try { requests.submit(cancellation, () -> serve(exchange, operation, cancellation), exchange::close); }
-            catch (RejectedExecutionException busy) {
-                try (exchange) { error(exchange, ApiFailure.from(busy)); }
+            try {
+                requests.submit(cancellation, () -> serve(exchange, operation, cancellation), exchange::close);
+            } catch (RejectedExecutionException busy) {
+                try (exchange) {
+                    sendFailure(exchange, ApiFailure.from(busy));
+                }
             }
         });
     }
 
     private void serve(HttpExchange exchange, HttpHandler operation, QueryCancellation cancellation) {
         try (exchange) {
-            try { operation.handle(exchange); }
-            catch (Throwable failure) {
-                ApiFailure error = ApiFailure.from(failure);
-                if (httpStatus(error) == 500) java.util.logging.Logger.getLogger(getClass().getName())
-                        .log(java.util.logging.Level.WARNING, "API operation failed", failure);
-                if (exchange.getResponseCode() == -1) error(exchange, error);
-                if (failure instanceof Error fatal) throw fatal;
+            try {
+                operation.handle(exchange);
+            } catch (Throwable failure) {
+                ApiFailure apiFailure = ApiFailure.from(failure);
+                if (httpStatus(apiFailure) == 500) {
+                    java.util.logging.Logger.getLogger(getClass().getName())
+                            .log(java.util.logging.Level.WARNING, "API operation failed", failure);
+                }
+                if (exchange.getResponseCode() == -1) {
+                    sendFailure(exchange, apiFailure);
+                }
+                if (failure instanceof Error fatal) {
+                    throw fatal;
+                }
             }
         } catch (IOException disconnected) {
             cancellation.cancel();
         }
     }
 
-    public void start() throws IOException { server.bind(address, 64); server.start(); started = true; }
+    public void start() throws IOException {
+        server.bind(address, 64);
+        server.start();
+        started = true;
+    }
     public int port() { return server.getAddress().getPort(); }
 
     private void query(HttpExchange exchange) throws IOException {
         var request = HttpJson.readRequest(exchange);
         String sql = HttpJson.requiredText(request, "sql");
         String format = request.path("format").asText("json");
-        if (!format.equals("json") && !format.equals("parquet")) throw new InvalidRequestException("format must be json or parquet");
+        if (!format.equals("json") && !format.equals("parquet")) {
+            throw new InvalidRequestException("format must be json or parquet");
+        }
         var result = queries.query(sql);
         exchange.getResponseHeaders().set("X-Cascada-Cache", Boolean.toString(result.servedThroughCache()));
         exchange.getResponseHeaders().set("X-Cascada-Row-Count", Integer.toString(result.frame().rowCount()));
@@ -121,7 +148,7 @@ public final class QueryHttpServer implements AutoCloseable {
         }
     }
 
-    private static void error(HttpExchange exchange, ApiFailure failure) throws IOException {
+    private static void sendFailure(HttpExchange exchange, ApiFailure failure) throws IOException {
         byte[] body = HttpJson.encode(Map.of("code", failure.code(), "error", failure.message()));
         exchange.getResponseHeaders().set("Content-Type", "application/json");
         exchange.sendResponseHeaders(httpStatus(failure), body.length);
@@ -137,7 +164,9 @@ public final class QueryHttpServer implements AutoCloseable {
         };
     }
     @Override public void close() {
-        if (started) server.stop(1);
+        if (started) {
+            server.stop(1);
+        }
         requests.close();
     }
 }

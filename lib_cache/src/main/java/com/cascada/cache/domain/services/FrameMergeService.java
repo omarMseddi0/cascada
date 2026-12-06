@@ -68,7 +68,9 @@ public final class FrameMergeService {
     TypedFrameAccumulator createAccumulator(ResultFrame schema, CanonicalQueryObject canonicalObject) {
         List<String> dimensions = new ArrayList<>();
         boolean timeSeries = canonicalObject.metadata().isTimeSeries();
-        if (timeSeries) dimensions.add(timeColumnName);
+        if (timeSeries) {
+            dimensions.add(timeColumnName);
+        }
         dimensions.addAll(dimensionColumns(schema, canonicalObject, timeSeries));
         int step = timeSeries ? timeSeriesStep(canonicalObject) : fixedStepSeconds;
         return new TypedFrameAccumulator(schema, dimensions, resolvedFunctions(canonicalObject), timeColumnName, step,
@@ -105,21 +107,31 @@ public final class FrameMergeService {
     /** Evaluates typed arithmetic plans after ingredient aggregation. SQL parsing belongs to lib_sql. */
     private ResultFrame reconstructCompositeAliases(ResultFrame frame, CanonicalQueryObject canonicalObject) {
         Map<String, String> compositeAliases = canonicalObject.metadata().compositeAliases();
-        if (compositeAliases.isEmpty()) return frame;
+        if (compositeAliases.isEmpty()) {
+            return frame;
+        }
         Map<String, CompositeExpressionNode> formulas = new LinkedHashMap<>();
         compositeAliases.forEach((alias, formula) -> {
             if (!frame.columnNames().contains(alias)) {
                 var compiled = canonicalObject.metadata().compositeFormulas().get(alias);
-                if (compiled == null) throw new IllegalArgumentException("missing compiled composite formula " + alias);
+                if (compiled == null) {
+                    throw new IllegalArgumentException("missing compiled composite formula " + alias);
+                }
                 formulas.put(alias, CompositeFrameExpression.bind(compiled, frame));
             }
         });
-        if (formulas.isEmpty()) return frame;
+        if (formulas.isEmpty()) {
+            return frame;
+        }
         ResultFrameBuilder builder = ResultFrame.builder().expectedRows(frame.rowCount());
-        for (String column : frame.columnNames()) builder.column(column, frame.columnType(column));
+        for (String column : frame.columnNames()) {
+            builder.column(column, frame.columnType(column));
+        }
         formulas.forEach((alias, formula) -> builder.column(alias, formula.type()));
         for (int row = 0; row < frame.rowCount(); row++) {
-            for (int column = 0; column < frame.columnNames().size(); column++) builder.appendCell(frame, row, column);
+            for (int column = 0; column < frame.columnNames().size(); column++) {
+                builder.appendCell(frame, row, column);
+            }
             for (CompositeExpressionNode formula : formulas.values()) {
                 builder.appendValue(formula.value(frame, row));
             }
@@ -156,7 +168,9 @@ public final class FrameMergeService {
     private static List<String> averageAliases(CanonicalQueryObject canonicalObject) {
         List<String> aliases = new ArrayList<>();
         canonicalObject.metadata().measureAggregates().forEach((column, function) -> {
-            if (function == AggregateFunction.AVERAGE) aliases.add(column);
+            if (function == AggregateFunction.AVERAGE) {
+                aliases.add(column);
+            }
         });
         return aliases;
     }
@@ -276,9 +290,13 @@ public final class FrameMergeService {
                         case DECIMAL -> ((java.math.BigDecimal) frame.valueAt(left, column))
                                 .compareTo((java.math.BigDecimal) frame.valueAt(right, column));
                     };
-                    if (!clause.ascending()) compared = -compared;
+                    if (!clause.ascending()) {
+                        compared = -compared;
+                    }
                 }
-                if (compared != 0) return compared;
+                if (compared != 0) {
+                    return compared;
+                }
             }
             return Integer.compare(left, right); // Stable SQL ties retain merge group order.
         };
@@ -291,7 +309,9 @@ public final class FrameMergeService {
                     int slot = heapSize++;
                     while (slot > 0) {
                         int parent = (slot - 1) >>> 1;
-                        if (comparator.applyAsInt(row, selectedRows[parent]) <= 0) break;
+                        if (comparator.applyAsInt(row, selectedRows[parent]) <= 0) {
+                            break;
+                        }
                         selectedRows[slot] = selectedRows[parent];
                         slot = parent;
                     }
@@ -300,8 +320,12 @@ public final class FrameMergeService {
                     int slot = 0;
                     while (slot < heapSize / 2) {
                         int child = slot * 2 + 1;
-                        if (child + 1 < heapSize && comparator.applyAsInt(selectedRows[child + 1], selectedRows[child]) > 0) child++;
-                        if (comparator.applyAsInt(row, selectedRows[child]) >= 0) break;
+                        if (child + 1 < heapSize && comparator.applyAsInt(selectedRows[child + 1], selectedRows[child]) > 0) {
+                            child++;
+                        }
+                        if (comparator.applyAsInt(row, selectedRows[child]) >= 0) {
+                            break;
+                        }
                         selectedRows[slot] = selectedRows[child];
                         slot = child;
                     }
@@ -310,8 +334,12 @@ public final class FrameMergeService {
             }
             IntStableSort.sort(selectedRows, comparator);
         } else if (limit > 0) {
-            for (int row = 0; row < limit; row++) selectedRows[row] = row;
-            if (!orderBy.isEmpty()) IntStableSort.sort(selectedRows, comparator);
+            for (int row = 0; row < limit; row++) {
+                selectedRows[row] = row;
+            }
+            if (!orderBy.isEmpty()) {
+                IntStableSort.sort(selectedRows, comparator);
+            }
         }
 
         return selectAndProject(frame, selectedRows, limit, canonicalObject, hasProjection);
@@ -327,7 +355,9 @@ public final class FrameMergeService {
         if (hasProjection) {
             sourceColumns = outputColumns.stream().mapToInt(name -> {
                 String resolved = resolveColumn(name, frameColumns);
-                if (resolved == null) throw new IllegalArgumentException("missing output column " + name);
+                if (resolved == null) {
+                    throw new IllegalArgumentException("missing output column " + name);
+                }
                 return frame.columnIndex(resolved);
             }).toArray();
             outputColumnCount = sourceColumns.length;

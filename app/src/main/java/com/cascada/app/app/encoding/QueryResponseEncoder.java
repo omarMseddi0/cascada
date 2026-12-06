@@ -6,11 +6,16 @@ import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.io.SerializedString;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.*;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.math.BigDecimal;
-import java.nio.file.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
-import org.apache.parquet.schema.*;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
+import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.PrimitiveType;
+import org.apache.parquet.schema.Types;
 
 /** Encodes the final cache result, so exports preserve cache reconstruction and bypass semantics. */
 public final class QueryResponseEncoder {
@@ -32,7 +37,9 @@ public final class QueryResponseEncoder {
             };
             generator.writeStartArray();
             for (int row = 0; row < frame.rowCount(); row++) {
-                if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+                if ((row & 1023) == 0) {
+                    QueryCancellation.requireCurrentActive();
+                }
                 generator.writeStartObject();
                 for (int column = 0; column < readers.length; column++) {
                     generator.writeFieldName(names[column]);
@@ -46,29 +53,34 @@ public final class QueryResponseEncoder {
 
     /** Caller deletes the temporary file after transport completes, including on cancellation. */
     public static Path parquet(ResultFrame frame) throws IOException {
-        if (frame.columnNames().isEmpty()) throw new IllegalArgumentException("Parquet requires a column schema");
+        if (frame.columnNames().isEmpty()) {
+            throw new IllegalArgumentException("Parquet requires a column schema");
+        }
         Types.MessageTypeBuilder schema = Types.buildMessage();
         FrameColumnReader[] readers = ResultCells.readers(frame);
         int[] scales = new int[readers.length];
-        for (int c = 0; c < readers.length; c++) {
-            String name = frame.columnNames().get(c);
-            FrameColumnReader reader = readers[c];
+        for (int column = 0; column < readers.length; column++) {
+            String name = frame.columnNames().get(column);
+            FrameColumnReader reader = readers[column];
             switch (reader.type()) {
                 case LONG -> schema.optional(PrimitiveType.PrimitiveTypeName.INT64).named(name);
                 case DOUBLE -> schema.optional(PrimitiveType.PrimitiveTypeName.DOUBLE).named(name);
                 case STRING -> schema.optional(PrimitiveType.PrimitiveTypeName.BINARY)
                         .as(LogicalTypeAnnotation.stringType()).named(name);
                 case DECIMAL -> {
-                    int scale = 0, integerDigits = 1;
-                    for (int r = 0; r < frame.rowCount(); r++) {
-                        if ((r & 1023) == 0) QueryCancellation.requireCurrentActive();
-                        if (!reader.isNullAt(r)) {
-                            BigDecimal value = reader.decimalValue(r);
+                    int scale = 0;
+                    int integerDigits = 1;
+                    for (int row = 0; row < frame.rowCount(); row++) {
+                        if ((row & 1023) == 0) {
+                            QueryCancellation.requireCurrentActive();
+                        }
+                        if (!reader.isNullAt(row)) {
+                            BigDecimal value = reader.decimalValue(row);
                             scale = Math.max(scale, value.scale());
                             integerDigits = Math.max(integerDigits, value.precision() - value.scale());
                         }
                     }
-                    scales[c] = scale;
+                    scales[column] = scale;
                     schema.optional(PrimitiveType.PrimitiveTypeName.BINARY)
                             .as(LogicalTypeAnnotation.decimalType(scale, integerDigits + scale)).named(name);
                 }
@@ -81,16 +93,21 @@ public final class QueryResponseEncoder {
             var support = new ParquetCellWriter(type, readers, scales);
             try (var writer = new ParquetRowWriterBuilder(new NioParquetFile(file), support)
                     .withCompressionCodec(CompressionCodecName.UNCOMPRESSED).build()) {
-                for (int r = 0; r < frame.rowCount(); r++) {
-                    if ((r & 1023) == 0) QueryCancellation.requireCurrentActive();
-                    writer.write(r);
+                for (int row = 0; row < frame.rowCount(); row++) {
+                    if ((row & 1023) == 0) {
+                        QueryCancellation.requireCurrentActive();
+                    }
+                    writer.write(row);
                 }
             }
             return file;
-        } catch (IOException | RuntimeException exception) {
-            try { deleteParquet(file); }
-            catch (IOException cleanup) { exception.addSuppressed(cleanup); }
-            throw exception;
+        } catch (IOException | RuntimeException exportFailure) {
+            try {
+                deleteParquet(file);
+            } catch (IOException cleanupFailure) {
+                exportFailure.addSuppressed(cleanupFailure);
+            }
+            throw exportFailure;
         }
     }
 

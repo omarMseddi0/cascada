@@ -16,17 +16,25 @@ final class CompositeFormulaCompiler {
     private CompositeFormulaCompiler() {}
 
     static CompositeFormula compile(SqlNode node) {
-        if (node instanceof SqlIdentifier id && id.isSimple()) return new FormulaColumn(id.getSimple());
+        if (node instanceof SqlIdentifier identifier && identifier.isSimple()) {
+            return new FormulaColumn(identifier.getSimple());
+        }
         if (node instanceof SqlNumericLiteral literal) {
-            try { return new FormulaLiteral(literal.bigDecimalValue().longValueExact()); }
-            catch (ArithmeticException failure) { throw new UnsupportedSqlException("non-integral composite literal"); }
+            try {
+                return new FormulaLiteral(literal.bigDecimalValue().longValueExact());
+            } catch (ArithmeticException failure) {
+                throw new UnsupportedSqlException("non-integral composite literal", failure);
+            }
         }
         if (node instanceof SqlCall call) {
-            if (call.operandCount() == 1) return switch (call.getKind()) {
-                case PLUS_PREFIX -> compile(call.operand(0));
-                case MINUS_PREFIX -> new FormulaBinary(ArithmeticOperator.SUBTRACT, new FormulaLiteral(0), compile(call.operand(0)));
-                default -> throw new UnsupportedSqlException("unsupported composite unary operation");
-            };
+            if (call.operandCount() == 1) {
+                return switch (call.getKind()) {
+                    case PLUS_PREFIX -> compile(call.operand(0));
+                    case MINUS_PREFIX -> new FormulaBinary(
+                            ArithmeticOperator.SUBTRACT, new FormulaLiteral(0), compile(call.operand(0)));
+                    default -> throw new UnsupportedSqlException("unsupported composite unary operation");
+                };
+            }
             if (call.operandCount() == 2) {
                 ArithmeticOperator operator = switch (call.getKind()) {
                     case PLUS -> ArithmeticOperator.ADD;

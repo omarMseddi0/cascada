@@ -54,9 +54,13 @@ final class ExactCubeRelations {
                     scope = previous;
                     return call;
                 }
-                if (call instanceof SqlOrderBy order) ordered.add(order.query);
+                if (call instanceof SqlOrderBy order) {
+                    ordered.add(order.query);
+                }
                 if (call instanceof SqlSelect select) {
-                    if (!visited.add(select)) return call;
+                    if (!visited.add(select)) {
+                        return call;
+                    }
                     scopes.put(select, scope);
                     if (!ordered.contains(select) && select.getSelectList().stream().anyMatch(SqlTrees::containsAggregate)) {
                         candidates.add(select);
@@ -96,7 +100,9 @@ final class ExactCubeRelations {
                 require(alias.operandCount() == 2 && alias.operand(1) instanceof SqlIdentifier);
                 qualifier = ((SqlIdentifier) alias.operand(1)).getSimple();
             }
-            if (select.getWhere() != null) collectFilter.accept(select.getWhere(), qualifier);
+            if (select.getWhere() != null) {
+                collectFilter.accept(select.getWhere(), qualifier);
+            }
             if (input instanceof SqlIdentifier table) {
                 if (table.names.size() == 2 && table.names.getFirst().equalsIgnoreCase("delta")) {
                     return table.names.getLast();
@@ -129,7 +135,9 @@ final class ExactCubeRelations {
             private final Set<String> ctes = new java.util.HashSet<>();
 
             @Override public SqlNode visit(SqlCall call) {
-                if (call == replacement) return substitute;
+                if (call == replacement) {
+                    return substitute;
+                }
                 if (call instanceof SqlWith with) {
                     var previous = Set.copyOf(ctes);
                     var items = new org.apache.calcite.sql.SqlNodeList(with.withList.getParserPosition());
@@ -147,7 +155,9 @@ final class ExactCubeRelations {
                 if (call instanceof SqlSelect select) {
                     SqlSelect visited = (SqlSelect) super.visit(call);
                     SqlNode from = bind(visited.getFrom());
-                    if (from == visited.getFrom()) return visited;
+                    if (from == visited.getFrom()) {
+                        return visited;
+                    }
                     SqlSelect copy = (SqlSelect) visited.clone(visited.getParserPosition());
                     copy.setFrom(from);
                     return copy;
@@ -187,7 +197,9 @@ final class ExactCubeRelations {
     }
 
     private static void require(boolean condition) {
-        if (!condition) throw new IllegalArgumentException("unbound query graph");
+        if (!condition) {
+            throw new IllegalArgumentException("unbound query graph");
+        }
     }
 
     private static String key(String name) {

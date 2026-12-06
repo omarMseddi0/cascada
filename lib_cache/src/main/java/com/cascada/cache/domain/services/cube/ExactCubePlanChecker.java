@@ -57,21 +57,33 @@ final class ExactCubePlanChecker {
     }
 
     static boolean valid(ExactCubeQuery query, CubePopulation population, ExactCubePlan plan, long width) {
-        if (!query.measures().equals(plan.covers().keySet())) return false;
+        if (!query.measures().equals(plan.covers().keySet())) {
+            return false;
+        }
         var reads = new HashMap<String, ExactCubeFragment>();
         for (var entry : plan.covers().entrySet()) {
             long cursor = query.interval().start();
             for (var edge : entry.getValue()) {
-                if (edge.interval().start() != cursor || !query.interval().contains(edge.interval())) return false;
+                if (edge.interval().start() != cursor || !query.interval().contains(edge.interval())) {
+                    return false;
+                }
                 cursor = edge.interval().end();
                 var fragment = edge.fragment();
-                if (fragment == null) continue;
+                if (fragment == null) {
+                    continue;
+                }
                 if (!compatible(query, population, fragment, width) || !fragment.interval().equals(edge.interval())
-                        || !fragment.measures().contains(entry.getKey())) return false;
+                        || !fragment.measures().contains(entry.getKey())) {
+                    return false;
+                }
                 var previous = reads.putIfAbsent(fragment.generation(), fragment);
-                if (previous != null && !previous.equals(fragment)) return false;
+                if (previous != null && !previous.equals(fragment)) {
+                    return false;
+                }
             }
-            if (cursor != query.interval().end()) return false;
+            if (cursor != query.interval().end()) {
+                return false;
+            }
         }
         return !reads.isEmpty();
     }

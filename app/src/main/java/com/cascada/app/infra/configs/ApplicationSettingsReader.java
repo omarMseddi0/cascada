@@ -56,28 +56,42 @@ public final class ApplicationSettingsReader {
         }
     }
     private static void validateSection(JsonNode section, String name) {
-        if (!section.isMissingNode() && !section.isObject()) throw new IllegalArgumentException(name + " must be an object");
+        if (!section.isMissingNode() && !section.isObject()) {
+            throw new IllegalArgumentException(name + " must be an object");
+        }
     }
     private static Set<String> columns(JsonNode section, String name) {
         JsonNode values = section.path(name);
-        if (!values.isMissingNode() && !values.isArray()) throw new IllegalArgumentException(name + " must be an array");
+        if (!values.isMissingNode() && !values.isArray()) {
+            throw new IllegalArgumentException(name + " must be an array");
+        }
         return StreamSupport.stream(values.spliterator(), false).map(JsonNode::asText).collect(Collectors.toSet());
     }
     private static Long optionalLong(JsonNode section, String name) {
-        if (!section.has(name)) return null;
-        if (!section.path(name).isIntegralNumber() || !section.path(name).canConvertToLong())
+        if (!section.has(name)) {
+            return null;
+        }
+        if (!section.path(name).isIntegralNumber() || !section.path(name).canConvertToLong()) {
             throw new IllegalArgumentException(name + " must be an integer");
+        }
         return section.path(name).longValue();
     }
     private static boolean booleanValue(JsonNode section, String name, boolean fallback) {
-        if (!section.has(name)) return fallback;
-        if (!section.path(name).isBoolean()) throw new IllegalArgumentException(name + " must be Boolean");
+        if (!section.has(name)) {
+            return fallback;
+        }
+        if (!section.path(name).isBoolean()) {
+            throw new IllegalArgumentException(name + " must be Boolean");
+        }
         return section.path(name).booleanValue();
     }
     private static int integer(JsonNode section, String name, int fallback) {
-        if (!section.has(name)) return fallback;
-        if (!section.path(name).isIntegralNumber() || !section.path(name).canConvertToInt())
+        if (!section.has(name)) {
+            return fallback;
+        }
+        if (!section.path(name).isIntegralNumber() || !section.path(name).canConvertToInt()) {
             throw new IllegalArgumentException(name + " must be an integer");
+        }
         return section.path(name).intValue();
     }
     /** Port 0 asks the OS for an ephemeral port (used by tests); anything else is a real TCP port. */

@@ -215,14 +215,18 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
         if (dataChangeDetector != null && dataChangeDetector.validatesBuckets()) {
             long start = BucketMath.floor(warmStart, bucketSeconds);
             long end = currentBucketStart - 1;
-            if (end < start) return new WarmingReport(0, 0, 0);
+            if (end < start) {
+                return new WarmingReport(0, 0, 0);
+            }
             ensureWarmWindowWithinLimit(start, end);
             return warmValidatedBuckets(new TimeRange(start, end), bucketSeconds);
         }
         ValidationCheck check = dataChangeDetector != null && validationEnd >= validationStart
                 ? dataChangeDetector.check(new TimeRange(validationStart, validationEnd)) : null;
         WarmingReport report = warmCycle(warmStart, currentBucketStart - 1, check != null && check.changed());
-        if (check != null && lastCycleSucceeded) dataChangeDetector.acknowledge(check);
+        if (check != null && lastCycleSucceeded) {
+            dataChangeDetector.acknowledge(check);
+        }
         return report;
     }
 
@@ -231,7 +235,9 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
             throw new IllegalStateException("Bucket validation requires scoped cache invalidation");
         }
         ValidationCheck check = dataChangeDetector.checkBuckets(window, bucketSeconds);
-        if (check.nextBaseline().isEmpty()) return new WarmingReport(0, 0, 0);
+        if (check.nextBaseline().isEmpty()) {
+            return new WarmingReport(0, 0, 0);
+        }
 
         invalidateBuckets(check.changedBuckets(), bucketSeconds);
         Map<QueryHash, Set<Long>> writes = new LinkedHashMap<>();
@@ -247,7 +253,9 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
             WarmingReport verified = discardUnverifiedWrites(report, writes, recheck.orElseThrow(), bucketSeconds);
             // Save the pre-warm signatures only. A later signature for an evicted bucket must
             // remain a difference until that bucket has been rebuilt.
-            if (lastCycleSucceeded) dataChangeDetector.acknowledge(check);
+            if (lastCycleSucceeded) {
+                dataChangeDetector.acknowledge(check);
+            }
             return verified;
         } catch (RuntimeException failure) {
             try {
@@ -262,7 +270,9 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
 
     private WarmingReport discardUnverifiedWrites(WarmingReport report, Map<QueryHash, Set<Long>> writes,
                                                    Set<Long> buckets, long bucketSeconds) {
-        if (buckets.isEmpty()) return report;
+        if (buckets.isEmpty()) {
+            return report;
+        }
         invalidateBuckets(buckets, bucketSeconds);
         writes.keySet().forEach(warmingQueue::vote);
         int discarded = Math.toIntExact(writes.values().stream().flatMap(Set::stream)
@@ -278,10 +288,14 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
     }
 
     private void invalidateBuckets(Set<Long> buckets, long bucketSeconds) {
-        if (buckets.isEmpty()) return;
+        if (buckets.isEmpty()) {
+            return;
+        }
         cacheAdministration.flush(CacheScope.forBuckets(bucketSeconds, buckets));
         // Cube windows can span several buckets. The Valkey revision also fences older readers.
-        if (cubeCatalog != null) cubeCatalog.clear();
+        if (cubeCatalog != null) {
+            cubeCatalog.clear();
+        }
     }
 
     @Override
@@ -431,7 +445,9 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
         }
         BucketSourceBinding source = certifiedWarming == null ? null
                 : certifiedWarming.warmSource(canonicalObject.physicalSql()).orElse(null);
-        if (certifiedWarming != null && source == null) return new PatternWarmingResult(0, 0);
+        if (certifiedWarming != null && source == null) {
+            return new PatternWarmingResult(0, 0);
+        }
         Optional<BucketCubeBinding> binding = source == null ? Optional.empty()
                 : certifiedWarming.bindWarmBucket(canonicalObject.physicalSql(), source.source());
         int bucketsWarmed = 0;
@@ -453,7 +469,9 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
                 break;
             }
             if (source != null && (bucketEnd == Long.MAX_VALUE
-                    || bucketEnd >= BucketMath.floor(clock.instant().getEpochSecond(), bucketSeconds))) break;
+                    || bucketEnd >= BucketMath.floor(clock.instant().getEpochSecond(), bucketSeconds))) {
+                break;
+            }
             Optional<CertifiedWarmBucket> certification = source == null ? Optional.empty()
                     : certifiedWarming.certifyWarmBucket(source,
                             new CubeInterval(currentBucketStart, Math.incrementExact(bucketEnd)), binding);
@@ -461,7 +479,9 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
                 bucketsSkipped++;
             } else if (bucketWarmer.warmBucket(queryHash, canonicalObject,
                     warmTarget(queryHash, new TimeRange(currentBucketStart, bucketEnd), certification), forceOverwrite)) {
-                if (written != null) written.add(currentBucketStart);
+                if (written != null) {
+                    written.add(currentBucketStart);
+                }
                 bucketsWarmed++;
             } else {
                 bucketsSkipped++;

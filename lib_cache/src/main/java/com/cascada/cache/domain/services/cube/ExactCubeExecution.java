@@ -1,36 +1,37 @@
 package com.cascada.cache.domain.services.cube;
 
-import com.cascada.cache.domain.models.cube.CubeColumnType;
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
-import com.cascada.cache.domain.models.query.ExactCubePlan;
-import com.cascada.cache.domain.models.frame.ResultFrame;
-import com.cascada.cache.domain.models.merge.AverageIngredients;
-import java.util.EnumMap;
-import java.util.concurrent.Executor;
-import com.cascada.cache.domain.models.query.ExactCubeTrace;
-import com.cascada.cache.domain.models.query.QueryResult;
-import com.cascada.cache.domain.services.CachedQueryOperations;
-import com.cascada.cache.domain.ports.out.ExactCubeSqlPort;
-import com.cascada.cache.domain.ports.out.ReadExactCubePort;
-import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
-import com.cascada.cache.domain.models.cube.ExactCubeFragment;
-import com.cascada.cache.domain.models.cube.CubePopulation;
-import com.cascada.cache.domain.models.cube.ExactCubeQuery;
+import com.cascada.cache.domain.models.cube.CubeColumnType;
 import com.cascada.cache.domain.models.cube.CubeInterval;
 import com.cascada.cache.domain.models.cube.CubeMeasure;
+import com.cascada.cache.domain.models.cube.CubePopulation;
+import com.cascada.cache.domain.models.cube.ExactCubeFragment;
+import com.cascada.cache.domain.models.cube.ExactCubeQuery;
 import com.cascada.cache.domain.models.cube.ExactCubeSource;
+import com.cascada.cache.domain.models.frame.ResultFrame;
+import com.cascada.cache.domain.models.merge.AverageIngredients;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
+import com.cascada.cache.domain.models.query.ExactCubePlan;
+import com.cascada.cache.domain.models.query.ExactCubeTrace;
+import com.cascada.cache.domain.models.query.QueryResult;
 import com.cascada.cache.domain.models.time.BucketMath;
+import com.cascada.cache.domain.ports.out.ExactCubeSqlPort;
+import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
+import com.cascada.cache.domain.ports.out.ReadExactCubePort;
+import com.cascada.cache.domain.services.CachedQueryOperations;
 import java.time.Clock;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
+import java.util.stream.IntStream;
 
 /** Coordinates the opt-in cube route using ordinary current-data reads. */
 public final class ExactCubeExecution {
@@ -60,29 +61,42 @@ public final class ExactCubeExecution {
     public QueryResult execute(String physicalSql, Optional<CanonicalQueryObject> canonical,
                                CachedQueryOperations ordinary) {
         canonical.ifPresent(ordinary::observeDemand);
-        var recognized = sql.recognize(physicalSql);
-        var ordinaryPath = canonical.filter(ordinary::permitsBucketReads).flatMap(query -> sql.ordinarySource(physicalSql));
-        var observed = recognized.map(ExactCubeQuery::path).or(() -> ordinaryPath).flatMap(sources::observe);
-        var binding = observed.filter(source -> ordinaryPath.filter(source.path()::equals).isPresent())
+        var recognizedQuery = sql.recognize(physicalSql);
+        var ordinarySourcePath = canonical.filter(ordinary::permitsBucketReads)
+                .flatMap(query -> sql.ordinarySource(physicalSql));
+        var observedSource = recognizedQuery.map(ExactCubeQuery::path)
+                .or(() -> ordinarySourcePath)
+                .flatMap(sources::observe);
+        var certifiedSource = observedSource
+                .filter(source -> ordinarySourcePath.filter(source.path()::equals).isPresent())
                 .flatMap(sources::certifiedSource);
-        Supplier<QueryResult> existing = () -> binding.isPresent()
-                ? ordinary.executeCertified(canonical.orElseThrow(), binding.get())
+        Supplier<QueryResult> ordinaryRoute = () -> certifiedSource.isPresent()
+                ? ordinary.executeCertified(canonical.orElseThrow(), certifiedSource.get())
                 : new QueryResult(executor.execute(physicalSql), false);
-        var complete = binding.flatMap(source -> ordinary.tryReadComplete(canonical.orElseThrow(), source));
-        if (complete.isPresent()) return complete.get();
-        if (recognized.isEmpty()) return existing("unproven-sql-shape", existing);
-        if (observed.isEmpty()) return existing("source-metadata-unavailable", existing);
+        var completeBucketAnswer = certifiedSource.flatMap(
+                source -> ordinary.tryReadComplete(canonical.orElseThrow(), source));
+        if (completeBucketAnswer.isPresent()) {
+            return completeBucketAnswer.get();
+        }
+        if (recognizedQuery.isEmpty()) {
+            return executeOrdinaryRoute("unproven-sql-shape", ordinaryRoute);
+        }
+        if (observedSource.isEmpty()) {
+            return executeOrdinaryRoute("source-metadata-unavailable", ordinaryRoute);
+        }
 
-        var query = recognized.get();
-        var source = observed.get();
+        var query = recognizedQuery.get();
+        var source = observedSource.get();
         var population = new CubePopulation(source, query.timeColumn(), query.predicate(), query.input());
         var rejection = ExactCubeEligibility.rejection(query, source, clock.instant().getEpochSecond());
-        if (rejection.isPresent()) return direct(physicalSql, rejection.orElseThrow(), List.of(), List.of(), 0);
-        return executeObserved(physicalSql, query, population, existing);
+        if (rejection.isPresent()) {
+            return direct(physicalSql, rejection.orElseThrow(), List.of(), List.of(), 0);
+        }
+        return executeObserved(physicalSql, query, population, ordinaryRoute);
     }
 
-    private static QueryResult existing(String reason, Supplier<QueryResult> fallback) {
-        QueryResult result = fallback.get();
+    private static QueryResult executeOrdinaryRoute(String reason, Supplier<QueryResult> ordinaryRoute) {
+        QueryResult result = ordinaryRoute.get();
         LOGGER.fine(() -> "Exact cube declined: " + reason
                 + ", executed=" + (result.servedThroughCache() ? "ordinary-cache" : "spark"));
         return new QueryResult(result.frame(), result.servedThroughCache(), new ExactCubeTrace(
@@ -90,14 +104,15 @@ public final class ExactCubeExecution {
     }
 
     private QueryResult executeObserved(String physicalSql, ExactCubeQuery query, CubePopulation population,
-                                        Supplier<QueryResult> existingRoute) {
+                                        Supplier<QueryResult> ordinaryRoute) {
         var reads = new ArrayList<ExactCubeFragment>();
         var submitted = new ArrayList<String>();
         long planningStarted = System.nanoTime();
         long planningNanos = 0;
-        String failureReason = null;
+        String routeReason = null;
         try {
-            var candidates = new ArrayList<>(store.candidates(population, query.interval(), query.grain(), query.measures()));
+            var candidates = new ArrayList<>(
+                    store.candidates(population, query.interval(), query.grain(), query.measures()));
             if (ExactCubePlanChecker.mayNarrow(query, population)) {
                 var grain = new LinkedHashSet<>(query.grain());
                 grain.addAll(query.predicateTypes().keySet());
@@ -109,19 +124,19 @@ public final class ExactCubeExecution {
                     || !ExactCubePlanChecker.compatible(query, population, fragment, bucketSeconds));
             var certificates = certificates(population, candidates);
             candidates.removeIf(fragment -> !fragment.sourceCertificate().equals(certificates.get(fragment.interval())));
-            var selected = ExactCubePlanner.select(query, population, candidates, bucketSeconds);
+            var selectedPlan = ExactCubePlanner.select(query, population, candidates, bucketSeconds);
             planningNanos = System.nanoTime() - planningStarted;
-            if (selected.isPresent()) {
-                return compose(query, population, selected.get(), reads, submitted, planningNanos);
+            if (selectedPlan.isPresent()) {
+                return compose(query, population, selectedPlan.get(), reads, submitted, planningNanos);
             }
-            failureReason = candidates.isEmpty() ? "no-manifest" : "no-beneficial-verified-cover";
+            routeReason = candidates.isEmpty() ? "no-manifest" : "no-beneficial-verified-cover";
         } catch (Exception failure) {
             QueryCancellation.rethrowIfCancelled(failure);
-            failureReason = "recovery:" + failure.getClass().getSimpleName();
+            routeReason = "recovery:" + failure.getClass().getSimpleName();
             LOGGER.fine(() -> "Exact cube restarted using current Delta data: " + failure.getMessage());
-            return direct(physicalSql, failureReason, reads, submitted, planningNanos);
+            return direct(physicalSql, routeReason, reads, submitted, planningNanos);
         }
-        return existing(failureReason, existingRoute);
+        return executeOrdinaryRoute(routeReason, ordinaryRoute);
     }
 
     private Map<CubeInterval, String> certificates(CubePopulation population, List<ExactCubeFragment> fragments) {
@@ -135,18 +150,20 @@ public final class ExactCubeExecution {
             throw new IllegalStateException("invalid cube cover");
         }
         var state = new ExactCubeState(query, population.source(), mergeWorkers, mergeExecutor);
-        var cache = new LinkedHashMap<ExactCubeFragment, EnumSet<CubeMeasure>>();
-        var residuals = new LinkedHashMap<CubeInterval, EnumSet<CubeMeasure>>();
+        var measuresByBucket = new LinkedHashMap<ExactCubeFragment, EnumSet<CubeMeasure>>();
+        var residualMeasuresByInterval = new LinkedHashMap<CubeInterval, EnumSet<CubeMeasure>>();
         for (CubeMeasure measure : query.measures().stream().sorted().toList()) {
             for (var edge : plan.covers().get(measure)) {
                 if (edge.fragment() == null) {
-                    residuals.computeIfAbsent(edge.interval(), ignored -> EnumSet.noneOf(CubeMeasure.class)).add(measure);
+                    residualMeasuresByInterval.computeIfAbsent(edge.interval(),
+                            ignored -> EnumSet.noneOf(CubeMeasure.class)).add(measure);
                 } else {
-                    cache.computeIfAbsent(edge.fragment(), ignored -> EnumSet.noneOf(CubeMeasure.class)).add(measure);
+                    measuresByBucket.computeIfAbsent(edge.fragment(),
+                            ignored -> EnumSet.noneOf(CubeMeasure.class)).add(measure);
                 }
             }
         }
-        var fragments = List.copyOf(cache.keySet());
+        var fragments = List.copyOf(measuresByBucket.keySet());
         store.visitBuckets(fragments, (index, value) -> {
             if (index != reads.size() || index >= fragments.size()) {
                 throw new IllegalStateException("invalid cube bucket delivery order");
@@ -155,25 +172,32 @@ public final class ExactCubeExecution {
             var frame = value.orElseThrow(() ->
                     new IllegalStateException("missing or changed bucket " + fragment.bucketKey()));
             reads.add(fragment);
-            if (frame.rowCount() != fragment.rows()) throw new IllegalStateException("bucket row count mismatch");
+            if (frame.rowCount() != fragment.rows()) {
+                throw new IllegalStateException("bucket row count mismatch");
+            }
             String alias = fragment.averageAlias();
             var columns = new EnumMap<CubeMeasure, String>(CubeMeasure.class);
-            for (CubeMeasure measure : cache.get(fragment)) {
+            for (CubeMeasure measure : measuresByBucket.get(fragment)) {
                 columns.put(measure, measure == CubeMeasure.SUM
                         ? AverageIngredients.sumColumn(alias) : AverageIngredients.countColumn(alias));
             }
             state.add(frame, fragment.grain(), fragment.grain(), AverageIngredients.countColumn(alias), columns,
                     fragment.population().equals(population) ? List.of() : query.keyFilters());
         });
-        if (reads.size() != fragments.size()) throw new IllegalStateException("incomplete cube bucket delivery");
+        if (reads.size() != fragments.size()) {
+            throw new IllegalStateException("incomplete cube bucket delivery");
+        }
         var source = population.source();
-        for (var entry : residuals.entrySet()) {
+        for (var entry : residualMeasuresByInterval.entrySet()) {
             String residual = sql.stateStatement(query, entry.getKey(), entry.getValue());
             submitted.add(residual);
             var columns = new EnumMap<CubeMeasure, String>(CubeMeasure.class);
-            for (CubeMeasure measure : entry.getValue()) columns.put(measure, measure.stateLabel());
-            var keys = java.util.stream.IntStream.range(0, query.grain().size()).mapToObj(i -> "cube_k" + i).toList();
-            state.add(executor.execute(residual), query.grain(), keys, "cube_rows", columns, List.of());
+            for (CubeMeasure measure : entry.getValue()) {
+                columns.put(measure, measure.stateLabel());
+            }
+            var keyColumns = IntStream.range(0, query.grain().size())
+                    .mapToObj(keyIndex -> "cube_k" + keyIndex).toList();
+            state.add(executor.execute(residual), query.grain(), keyColumns, "cube_rows", columns, List.of());
         }
         var result = state.finish();
         String outer = null;

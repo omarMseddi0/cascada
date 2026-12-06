@@ -24,11 +24,15 @@ public final class QueryCancellation {
         }
     }
     public void requireActive() {
-        if (isCancelled() || Thread.currentThread().isInterrupted()) throw new CancellationException("Query was cancelled");
+        if (isCancelled() || Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("Query was cancelled");
+        }
     }
     /** The calling thread's work is still wanted: not interrupted, and its query scope, if any, not cancelled. */
     public static void requireCurrentActive() {
-        if (Thread.currentThread().isInterrupted()) throw new CancellationException("Query was interrupted");
+        if (Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("Query was interrupted");
+        }
         QueryExecutionScope.current().ifPresent(QueryCancellation::requireActive);
     }
     /**
@@ -40,7 +44,9 @@ public final class QueryCancellation {
     public static void rethrowIfCancelled(Throwable failure) {
         requireCurrentActive();
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof CancellationException cancelled) throw cancelled;
+            if (cause instanceof CancellationException cancelled) {
+                throw cancelled;
+            }
             if (cause instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
                 throw new CancellationException("Query was interrupted");
@@ -51,7 +57,9 @@ public final class QueryCancellation {
         AtomicBoolean invoked = new AtomicBoolean();
         Runnable once = () -> { if (invoked.compareAndSet(false, true)) listener.run(); };
         listeners.add(once);
-        if (isCancelled()) once.run();
+        if (isCancelled()) {
+            once.run();
+        }
         return new CancellationRegistration(() -> listeners.remove(once));
     }
 }

@@ -57,7 +57,9 @@ final class SparkResultFrameMapper {
         var cancellation = QueryExecutionScope.current().orElse(null);
         boolean lossyStrings = false;
         for (InternalRow row : rows) {
-            if (cancellation != null) cancellation.requireActive();
+            if (cancellation != null) {
+                cancellation.requireActive();
+            }
             for (int index = 0; index < getters.length; index++) {
                 if (row.isNullAt(index)) {
                     builder.appendNull();
@@ -81,7 +83,9 @@ final class SparkResultFrameMapper {
                         String text = utf8.toString();
                         // Replacement text is also valid data. Check Spark's source bytes before
                         // marking the conversion lossy, and avoid a second UTF-8 pass on other strings.
-                        if (!lossyStrings && text.indexOf('\uFFFD') >= 0 && !utf8.isValid()) lossyStrings = true;
+                        if (!lossyStrings && text.indexOf('\uFFFD') >= 0 && !utf8.isValid()) {
+                            lossyStrings = true;
+                        }
                         builder.appendString(text);
                     }
                     case READ_BOOLEAN -> builder.appendString(Boolean.toString(row.getBoolean(index)));

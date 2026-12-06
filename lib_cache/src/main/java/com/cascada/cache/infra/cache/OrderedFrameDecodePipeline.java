@@ -132,15 +132,21 @@ final class OrderedFrameDecodePipeline {
             }
             completed = true;
         } finally {
-            if (!completed) taskRegistry.cancel();
+            if (!completed) {
+                taskRegistry.cancel();
+            }
             cancelOutstanding(tasks, taskRegistry);
         }
     }
 
     /** Estimates decoded IPC bytes from the shared four-byte big-endian envelope header. */
     static long estimateDecodedIpcBytes(byte[] blob) {
-        if (blob == null) return 0L;
-        if (blob.length < 4) return Math.max(1, blob.length);
+        if (blob == null) {
+            return 0L;
+        }
+        if (blob.length < 4) {
+            return Math.max(1, blob.length);
+        }
         int declaredLength = ((blob[0] & 0xff) << 24)
                 | ((blob[1] & 0xff) << 16)
                 | ((blob[2] & 0xff) << 8)
@@ -169,8 +175,12 @@ final class OrderedFrameDecodePipeline {
     }
 
     private static RuntimeException propagate(Throwable failure) {
-        if (failure instanceof RuntimeException runtimeFailure) return runtimeFailure;
-        if (failure instanceof Error error) throw error;
+        if (failure instanceof RuntimeException runtimeFailure) {
+            return runtimeFailure;
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
         return new IllegalStateException("cache frame decoder failed", failure);
     }
 

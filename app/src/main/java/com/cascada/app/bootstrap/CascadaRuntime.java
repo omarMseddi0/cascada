@@ -6,25 +6,27 @@ import com.cascada.app.app.grpc.ClusterGrpcService;
 import com.cascada.app.app.grpc.GrpcServer;
 import com.cascada.app.app.grpc.QueryGrpcService;
 import com.cascada.app.app.http.QueryHttpServer;
-import com.cascada.app.app.schedulers.CacheWarmingScheduler;
-import com.cascada.app.infra.execution.LazyQueryExecutor;
-import com.cascada.fabric.infra.kubernetes.KubernetesClusterDeployment;
-import com.cascada.fabric.infra.kubernetes.LazyClusterOrchestrator;
-import com.cascada.app.infra.configs.models.ApplicationSettings;
-import com.cascada.app.infra.configs.CascadaEngineFactory;
-import com.cascada.app.infra.configs.models.EngineSettings;
 import com.cascada.app.app.models.ServerSettings;
+import com.cascada.app.app.schedulers.CacheWarmingScheduler;
 import com.cascada.app.app.schedulers.models.WarmingSettings;
+import com.cascada.app.infra.configs.CascadaEngineFactory;
+import com.cascada.app.infra.configs.models.ApplicationSettings;
+import com.cascada.app.infra.configs.models.EngineSettings;
+import com.cascada.app.infra.execution.LazyQueryExecutor;
 import com.cascada.cache.domain.ports.out.QueryExecutorPort;
-import com.cascada.fabric.infra.kubernetes.FabricClusterDeployer;
-import com.cascada.fabric.infra.manifest.ClusterManifestRenderer;
 import com.cascada.fabric.domain.ports.in.ManageClusterLifecycleUseCase;
 import com.cascada.fabric.domain.ports.in.PrepareClusterSettingsUseCase;
 import com.cascada.fabric.domain.services.ChangeClusterService;
 import com.cascada.fabric.domain.services.ClusterLifecycleService;
 import com.cascada.fabric.domain.services.ClusterSettingsService;
+import com.cascada.fabric.infra.kubernetes.FabricClusterDeployer;
+import com.cascada.fabric.infra.kubernetes.KubernetesClusterDeployment;
+import com.cascada.fabric.infra.kubernetes.LazyClusterOrchestrator;
+import com.cascada.fabric.infra.manifest.ClusterManifestRenderer;
 import com.cascada.sparkconfig.domain.ports.in.DeriveSparkConfigurationUseCase;
 import com.cascada.sparkconfig.domain.services.SparkConfigurationDeriver;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -43,8 +45,8 @@ final class CascadaRuntime implements AutoCloseable {
     CascadaRuntime(EngineSettings settings, Supplier<? extends QueryExecutorPort> executorFactory,
                    int httpPort, int grpcPort) throws Exception {
         this(settings, executorFactory, new ApplicationSettings(
-                new ServerSettings(httpPort, grpcPort, java.time.Duration.ofSeconds(30)),
-                WarmingSettings.defaults(), java.util.List.of()), null);
+                new ServerSettings(httpPort, grpcPort, Duration.ofSeconds(30)),
+                WarmingSettings.defaults(), List.of()), null);
     }
 
     CascadaRuntime(EngineSettings settings, Supplier<? extends QueryExecutorPort> executorFactory,
@@ -69,7 +71,7 @@ final class CascadaRuntime implements AutoCloseable {
             PrepareClusterSettingsUseCase preparation = new ClusterSettingsService(sparkConfiguration::deriveMemorySplit);
             var clusterChanges = new ChangeClusterService(preparation, clusters);
             http.bindClusterLifecycle(clusterChanges);
-            warming = new CacheWarmingScheduler(factory.warmRecentBucketsUseCase(), applicationSettings.warming(), java.time.Clock.systemUTC());
+            warming = new CacheWarmingScheduler(factory.warmRecentBucketsUseCase(), applicationSettings.warming(), Clock.systemUTC());
             resources.add(warming);
             CancellationInterceptor administration = new CancellationInterceptor(applicationSettings.server());
             resources.add(administration);
@@ -78,28 +80,50 @@ final class CascadaRuntime implements AutoCloseable {
                     new ClusterGrpcService(clusterChanges), administration);
             resources.add(grpc);
         } catch (Exception failure) {
-            try { closeResources(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
+            try {
+                closeResources();
+            } catch (Exception cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
             throw failure;
         }
     }
 
-    void start() throws Exception { grpc.start(); http.start(); warming.start(); }
+    void start() throws Exception {
+        grpc.start();
+        http.start();
+        warming.start();
+    }
     int httpPort() { return http.port(); }
     int grpcPort() { return grpc.port(); }
     void awaitTermination() throws InterruptedException { grpc.awaitTermination(); }
 
     @Override public void close() throws Exception {
-        if (!closing.compareAndSet(false, true)) { closed.await(); return; }
-        try { closeResources(); } finally { closed.countDown(); }
+        if (!closing.compareAndSet(false, true)) {
+            closed.await();
+            return;
+        }
+        try {
+            closeResources();
+        } finally {
+            closed.countDown();
+        }
     }
     private void closeResources() throws Exception {
         Exception failure = null;
-        for (int i = resources.size() - 1; i >= 0; i--) {
-            try { resources.get(i).close(); }
-            catch (Exception exception) {
-                if (failure == null) failure = exception; else failure.addSuppressed(exception);
+        for (AutoCloseable resource : resources.reversed()) {
+            try {
+                resource.close();
+            } catch (Exception cleanupFailure) {
+                if (failure == null) {
+                    failure = cleanupFailure;
+                } else {
+                    failure.addSuppressed(cleanupFailure);
+                }
             }
         }
-        if (failure != null) throw failure;
+        if (failure != null) {
+            throw failure;
+        }
     }
 }

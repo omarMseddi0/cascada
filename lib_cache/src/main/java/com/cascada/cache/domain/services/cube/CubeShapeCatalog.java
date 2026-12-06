@@ -57,8 +57,9 @@ public final class CubeShapeCatalog {
     }
 
     public CubeShapeCatalog(int maxWindows, int maxShapesPerWindow, java.time.Duration timeToLive, java.time.Clock clock) {
-        if (timeToLive == null || timeToLive.isZero() || timeToLive.isNegative())
+        if (timeToLive == null || timeToLive.isZero() || timeToLive.isNegative()) {
             throw new IllegalArgumentException("cube TTL must be positive");
+        }
         this.clock = java.util.Objects.requireNonNull(clock);
         this.timeToLive = timeToLive;
         if (maxWindows <= 0 || maxShapesPerWindow <= 0) {
@@ -99,7 +100,9 @@ public final class CubeShapeCatalog {
 
     public void register(TimeRange timeRange, QueryShape shape, ResultFrame frame,
                          String revision, java.util.Optional<java.time.Duration> dependencyTtl) {
-        if (frame.isEmpty() || frame.hasLossyStrings()) return;
+        if (frame.isEmpty() || frame.hasLossyStrings()) {
+            return;
+        }
 
         long registrationGeneration;
         java.time.Instant registrationStarted;
@@ -109,7 +112,9 @@ public final class CubeShapeCatalog {
             expire(registrationStarted);
             CubeWindowShapes window = windows.get(timeRange);
             observedWindow = window;
-            if (hasShape(window, shape, revision)) return;
+            if (hasShape(window, shape, revision)) {
+                return;
+            }
             registrationGeneration = clearGeneration;
         }
 
@@ -119,15 +124,25 @@ public final class CubeShapeCatalog {
         synchronized (this) {
             java.time.Instant now = clock.instant();
             expire(now);
-            if (clearGeneration != registrationGeneration) return;
+            if (clearGeneration != registrationGeneration) {
+                return;
+            }
             CubeWindowShapes window = windows.get(timeRange);
             // An older scan must not overwrite a different revision published while it was unlocked.
-            if (window != observedWindow && window != null && !window.revision().equals(revision)) return;
-            if (hasShape(window, shape, revision)) return;
+            if (window != observedWindow && window != null && !window.revision().equals(revision)) {
+                return;
+            }
+            if (hasShape(window, shape, revision)) {
+                return;
+            }
             // Estimation time cannot extend source lifetimes or the catalog's original TTL.
             if (!registrationStarted.plus(timeToLive).isAfter(now)
-                    || dependencyTtl.filter(ttl -> !registrationStarted.plus(ttl).isAfter(now)).isPresent()) return;
-            if (bytes > MAX_RETAINED_BYTES) return;
+                    || dependencyTtl.filter(ttl -> !registrationStarted.plus(ttl).isAfter(now)).isPresent()) {
+                return;
+            }
+            if (bytes > MAX_RETAINED_BYTES) {
+                return;
+            }
 
             if (window != null && !window.revision().equals(revision)) {
                 // Answers computed under an older backend revision may describe data that has since changed.
@@ -168,9 +183,13 @@ public final class CubeShapeCatalog {
         synchronized (this) {
             expire(clock.instant());
             window = windows.get(timeRange);
-            if (window == null || !window.revision().equals(revision)) return Optional.empty();
+            if (window == null || !window.revision().equals(revision)) {
+                return Optional.empty();
+            }
             ResultFrame exactAnswer = window.exactAnswers().get(query);
-            if (exactAnswer != null) return Optional.of(exactAnswer);
+            if (exactAnswer != null) {
+                return Optional.of(exactAnswer);
+            }
             candidates = window.index().candidatesFor(query);
         }
         // Frames are immutable. Expensive regrouping and verification never hold the catalog lock.
@@ -180,14 +199,22 @@ public final class CubeShapeCatalog {
                 boolean exact = candidate.shape().equals(query);
                 if (exact) answer = candidate.frame();
                 else {
-                    if (!planner.subsumes(candidate.shape(), query)) continue;
+                    if (!planner.subsumes(candidate.shape(), query)) {
+                        continue;
+                    }
                     answer = planner.rollUpAndFilterDown(candidate, query);
                 }
-                if (!verifier.verifyRollUp(candidate, query, answer).isConsistent()) continue;
+                if (!verifier.verifyRollUp(candidate, query, answer).isConsistent()) {
+                    continue;
+                }
                 synchronized (this) {
                     expire(clock.instant());
-                    if (windows.get(timeRange) != window) return Optional.empty();
-                    if (exact) window.exactAnswers().put(query, answer);
+                    if (windows.get(timeRange) != window) {
+                        return Optional.empty();
+                    }
+                    if (exact) {
+                        window.exactAnswers().put(query, answer);
+                    }
                 }
                 return Optional.of(answer);
             } catch (RuntimeException unverifiableCandidate) {
@@ -206,16 +233,24 @@ public final class CubeShapeCatalog {
     /** Conservative admission accounting, stopping as soon as the budget is exceeded. */
     private long estimateBytes(ResultFrame frame) {
         long bytes = 256L + (long) frame.rowCount() * frame.columnNames().size() * 32;
-        if (bytes > MAX_RETAINED_BYTES) return bytes;
+        if (bytes > MAX_RETAINED_BYTES) {
+            return bytes;
+        }
         for (int column = 0; column < frame.columnNames().size(); column++) {
             if (frame.columnTypeAt(column) != com.cascada.cache.domain.models.frame.ColumnType.STRING
-                    && frame.columnTypeAt(column) != com.cascada.cache.domain.models.frame.ColumnType.DECIMAL) continue;
+                    && frame.columnTypeAt(column) != com.cascada.cache.domain.models.frame.ColumnType.DECIMAL) {
+                continue;
+            }
             for (int row = 0; row < frame.rowCount(); row++) {
-                if (frame.isNullAt(row, column)) continue;
+                if (frame.isNullAt(row, column)) {
+                    continue;
+                }
                 if (frame.columnTypeAt(column) == com.cascada.cache.domain.models.frame.ColumnType.STRING)
                     bytes += 48L + 2L * frame.stringAt(row, column).length();
                 else bytes += 64L + 4L * ((java.math.BigDecimal) frame.valueAt(row, column)).precision();
-                if (bytes > MAX_RETAINED_BYTES) return bytes;
+                if (bytes > MAX_RETAINED_BYTES) {
+                    return bytes;
+                }
             }
         }
         return bytes;
@@ -227,7 +262,9 @@ public final class CubeShapeCatalog {
 
     private long retainedBytes() {
         long total = 0L;
-        for (CubeWindowShapes window : windows.values()) total += window.retainedBytes();
+        for (CubeWindowShapes window : windows.values()) {
+            total += window.retainedBytes();
+        }
         return total;
     }
 

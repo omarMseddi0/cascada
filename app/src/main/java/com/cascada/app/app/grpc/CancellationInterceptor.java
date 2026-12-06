@@ -3,8 +3,16 @@ package com.cascada.app.app.grpc;
 import com.cascada.app.app.concurrent.RequestExecutor;
 import com.cascada.app.app.models.ServerSettings;
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
-import io.grpc.*;
-import java.util.concurrent.*;
+import io.grpc.Context;
+import io.grpc.ForwardingServerCallListener;
+import io.grpc.Metadata;
+import io.grpc.ServerCall;
+import io.grpc.ServerCallHandler;
+import io.grpc.ServerInterceptor;
+import io.grpc.Status;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Bounded execution and request-scoped cancellation for the existing unary administration ports. */
 public final class CancellationInterceptor implements ServerInterceptor, AutoCloseable {
@@ -18,31 +26,49 @@ public final class CancellationInterceptor implements ServerInterceptor, AutoClo
         Context context = Context.current();
         ServerCall.Listener<Request> delegate = next.startCall(call, headers);
         Runnable operation = context.wrap(() -> {
-            try { delegate.onHalfClose(); }
-            catch (Throwable failure) {
+            try {
+                delegate.onHalfClose();
+            } catch (Throwable failure) {
                 call.close(GrpcFailures.status(failure), new Metadata());
-                if (failure instanceof Error fatal) throw fatal;
+                if (failure instanceof Error fatal) {
+                    throw fatal;
+                }
             }
         });
         Runnable cancelledBeforeStart = () -> call.close(Status.CANCELLED, new Metadata());
-        var submitted = new java.util.concurrent.atomic.AtomicReference<Future<?>>();
+        var submitted = new AtomicReference<Future<?>>();
         Context.CancellationListener listener = ignored -> {
-            cancellation.cancel(); java.util.Optional.ofNullable(submitted.get()).ifPresent(task -> task.cancel(true));
+            cancellation.cancel();
+            Future<?> task = submitted.get();
+            if (task != null) {
+                task.cancel(true);
+            }
         };
         context.addListener(listener, Runnable::run);
         return new ForwardingServerCallListener.SimpleForwardingServerCallListener<>(delegate) {
             @Override public void onHalfClose() {
                 try {
                     submitted.set(requests.submit(cancellation, operation, cancelledBeforeStart));
-                    if (context.isCancelled()) listener.cancelled(context);
-                }
-                catch (RejectedExecutionException busy) {
+                    if (context.isCancelled()) {
+                        listener.cancelled(context);
+                    }
+                } catch (RejectedExecutionException busy) {
                     context.removeListener(listener);
                     call.close(GrpcFailures.status(busy), new Metadata());
                 }
             }
-            @Override public void onComplete() { context.removeListener(listener); super.onComplete(); }
-            @Override public void onCancel() { listener.cancelled(context); context.removeListener(listener); super.onCancel(); }
+            @Override
+            public void onComplete() {
+                context.removeListener(listener);
+                super.onComplete();
+            }
+
+            @Override
+            public void onCancel() {
+                listener.cancelled(context);
+                context.removeListener(listener);
+                super.onCancel();
+            }
         };
     }
     @Override public void close() {

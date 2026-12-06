@@ -83,7 +83,9 @@ public final class SparkDeltaQueryExecutor implements LatestQueryExecutorPort, A
         QueryCancellation.requireCurrentActive();
         var log = DeltaLog.forTable(sparkSession, registeredPath);
         var snapshot = log.update(false, Option.empty(), Option.empty());
-        if (!log.tableExists()) return Optional.empty();
+        if (!log.tableExists()) {
+            return Optional.empty();
+        }
         log.protocolRead(snapshot.protocol());
         return source(registeredPath, accessScope, snapshot);
     }
@@ -92,12 +94,16 @@ public final class SparkDeltaQueryExecutor implements LatestQueryExecutorPort, A
     public Map<CubeInterval, String> certifyBuckets(ExactCubeSource source, String timeColumn,
                                                      List<CubeInterval> intervals) {
         QueryCancellation.requireCurrentActive();
-        if (intervals.isEmpty() || source.types().get(timeColumn) != CubeColumnType.LONG) return Map.of();
+        if (intervals.isEmpty() || source.types().get(timeColumn) != CubeColumnType.LONG) {
+            return Map.of();
+        }
         return withCancellation(() -> sparkSession.withActive(() -> {
             var log = DeltaLog.forTable(sparkSession, source.path());
             var snapshot = log.update(false, Option.empty(), Option.empty());
             if (!log.tableExists() || source(source.path(), source.accessScope(), snapshot)
-                    .filter(source::equals).isEmpty()) return Map.of();
+                    .filter(source::equals).isEmpty()) {
+                return Map.of();
+            }
             log.protocolRead(snapshot.protocol());
             var certificates = certificates(source.path(), snapshot);
             var result = new HashMap<CubeInterval, String>();
@@ -140,7 +146,9 @@ public final class SparkDeltaQueryExecutor implements LatestQueryExecutorPort, A
         Map<String, CubeColumnType> types = new HashMap<>();
         var foldedNames = new HashSet<String>();
         for (var field : snapshot.schema().fields()) {
-            if (!foldedNames.add(field.name().toLowerCase(Locale.ROOT))) return Optional.empty();
+            if (!foldedNames.add(field.name().toLowerCase(Locale.ROOT))) {
+                return Optional.empty();
+            }
             CubeColumnType type = switch (field.dataType().catalogString()) {
                 case "tinyint" -> CubeColumnType.BYTE;
                 case "smallint" -> CubeColumnType.SHORT;

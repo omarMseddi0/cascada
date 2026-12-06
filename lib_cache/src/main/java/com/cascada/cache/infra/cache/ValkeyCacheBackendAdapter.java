@@ -214,7 +214,9 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
                     while (nextStart < keys.size()) {
                         synchronized (pendingLock) {
                             QueryCancellation.requireCurrentActive();
-                            if (pending.size() >= MAX_MGET_IN_FLIGHT) break;
+                            if (pending.size() >= MAX_MGET_IN_FLIGHT) {
+                                break;
+                            }
                             int chunkSize = Math.min(MGET_CHUNK_SIZE, keys.size() - nextStart);
                             byte[][] chunkKeys = new byte[chunkSize][];
                             for (int index = 0; index < chunkSize; index++) {
@@ -236,7 +238,9 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
                     long waiting = monitor ? System.nanoTime() : 0L;
                     List<KeyValue<byte[], byte[]>> values = await(chunk.future());
                     long decoding = monitor ? System.nanoTime() : 0L;
-                    if (monitor) nanos[0] += decoding - waiting;
+                    if (monitor) {
+                        nanos[0] += decoding - waiting;
+                    }
                     if (values == null || values.size() != chunk.keyCount()) {
                         throw new IllegalStateException("Valkey MGET returned an unexpected value count");
                     }
@@ -253,7 +257,9 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
                         }
                         visitor.accept(index, outcome.frame());
                     }, decodeTasks);
-                    if (monitor) nanos[1] += System.nanoTime() - decoding;
+                    if (monitor) {
+                        nanos[1] += System.nanoTime() - decoding;
+                    }
                     synchronized (pendingLock) {
                         pending.removeFirst();
                     }
@@ -261,7 +267,9 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
                 return null;
             });
         } finally {
-            if (cancellationRegistration != null) cancellationRegistration.close();
+            if (cancellationRegistration != null) {
+                cancellationRegistration.close();
+            }
             decodeTasks.cancel();
             synchronized (pendingLock) {
                 cancelPending(pending);
@@ -286,7 +294,9 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
     @Override public Optional<String> warmingGeneration() { return token(WARMING_GENERATION_KEY); }
 
     @Override public boolean storeForGeneration(String key, ResultFrame frame, Duration ttl, String generation) {
-        if (generation.isEmpty()) throw new IllegalArgumentException("warming generation must not be empty");
+        if (generation.isEmpty()) {
+            throw new IllegalArgumentException("warming generation must not be empty");
+        }
         return storeAtomically(key, frame, ttl, generation);
     }
 
@@ -296,7 +306,9 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
      */
     private boolean storeAtomically(String key, ResultFrame frame, Duration timeToLive, String generation) {
         long millis = timeToLive.toMillis();
-        if (millis <= 0) throw new IllegalArgumentException("bucket TTL must be positive");
+        if (millis <= 0) {
+            throw new IllegalArgumentException("bucket TTL must be positive");
+        }
         Long stored = connection.sync().eval(STORE_SCRIPT, io.lettuce.core.ScriptOutputType.INTEGER,
                 new byte[][] {toBytes(key), toBytes(REVISION_KEY), toBytes(WARMING_GENERATION_KEY)},
                 serializer.serialize(frame), toBytes(Long.toString(millis)), newToken(), toBytes(generation));
@@ -327,12 +339,16 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
             long least = Long.MAX_VALUE;
             for (RedisFuture<Long> future : pending) {
                 Long ttl = await(future);
-                if (ttl == null || ttl <= 0) return 0L;
+                if (ttl == null || ttl <= 0) {
+                    return 0L;
+                }
                 least = Math.min(least, ttl);
             }
             return least;
         });
-        if (minimum <= 0) return Optional.empty();
+        if (minimum <= 0) {
+            return Optional.empty();
+        }
         long remaining = minimum - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
         return !keys.isEmpty() && remaining > 0 ? Optional.of(Duration.ofMillis(remaining)) : Optional.empty();
     }
@@ -459,13 +475,19 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
             List<byte[]> exactKeys = new ArrayList<>();
             for (byte[] key : page.getKeys()) {
                 String name = new String(key, StandardCharsets.UTF_8);
-                if (scope.matches(name)) buckets.add(key);
-                if (scope.isEverything() && isExactKey(name)) exactKeys.add(key);
+                if (scope.matches(name)) {
+                    buckets.add(key);
+                }
+                if (scope.isEverything() && isExactKey(name)) {
+                    exactKeys.add(key);
+                }
             }
             if (!buckets.isEmpty()) {
                 purged += ValkeyExactCubeStore.removeBuckets(sync, toBytes(REVISION_KEY), newToken(), buckets);
             }
-            if (!exactKeys.isEmpty()) sync.del(exactKeys.toArray(byte[][]::new));
+            if (!exactKeys.isEmpty()) {
+                sync.del(exactKeys.toArray(byte[][]::new));
+            }
             cursor = page;
         } while (!cursor.isFinished());
         sync.set(toBytes(REVISION_KEY), newToken());
@@ -490,7 +512,9 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
     }
 
     List<List<byte[]>> readCubeManifests(List<byte[]> keys, byte[] indexField, byte[] descriptorField) {
-        if (keys.isEmpty()) return List.of();
+        if (keys.isEmpty()) {
+            return List.of();
+        }
         var codec = ByteArrayCodec.INSTANCE;
         var commands = new ArrayList<AsyncCommand<byte[], byte[], List<byte[]>>>(keys.size());
         for (byte[] key : keys) {
@@ -504,7 +528,9 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
     }
 
     <T> List<T> awaitReplies(String command, List<? extends RedisFuture<T>> futures) {
-        if (futures.isEmpty()) return List.of();
+        if (futures.isEmpty()) {
+            return List.of();
+        }
         Runnable cancel = () -> cancelAll(futures);
         try (var registration = QueryExecutionScope.current().map(scope -> scope.onCancel(cancel)).orElse(null)) {
             return awaiting(command, cancel, () -> {

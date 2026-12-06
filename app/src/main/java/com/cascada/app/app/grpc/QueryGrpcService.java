@@ -42,7 +42,9 @@ public final class QueryGrpcService extends QueryServiceGrpc.QueryServiceImplBas
         stream.setOnCancelHandler(cancel);
         try {
             submitted.set(requests.submit(cancellation, () -> respond(request, stream, ready), () -> { }));
-            if (stream.isCancelled()) cancel.run();
+            if (stream.isCancelled()) {
+                cancel.run();
+            }
         }
         catch (RejectedExecutionException busy) {
             observer.onError(GrpcFailures.exception(busy));
@@ -51,9 +53,13 @@ public final class QueryGrpcService extends QueryServiceGrpc.QueryServiceImplBas
 
     private void respond(QueryRequest request, ServerCallStreamObserver<QueryChunk> stream, Semaphore ready) {
         try {
-            if (stream.isCancelled()) return;
+            if (stream.isCancelled()) {
+                return;
+            }
             var result = queries.query(request.getSql());
-            if (stream.isCancelled()) return;
+            if (stream.isCancelled()) {
+                return;
+            }
             ResultFrame frame = result.frame();
             String contentType = switch (request.getFormat()) {
                 case JSON -> "application/json";
@@ -80,12 +86,20 @@ public final class QueryGrpcService extends QueryServiceGrpc.QueryServiceImplBas
                     }
                 } else sendRows(frame, stream, ready);
             }
-            if (!stream.isCancelled()) stream.onCompleted();
+            if (!stream.isCancelled()) {
+                stream.onCompleted();
+            }
         } catch (io.grpc.StatusRuntimeException status) {
-            if (!stream.isCancelled()) stream.onError(status);
+            if (!stream.isCancelled()) {
+                stream.onError(status);
+            }
         } catch (Throwable failure) {
-            if (!stream.isCancelled()) stream.onError(GrpcFailures.exception(failure));
-            if (failure instanceof Error fatal) throw fatal;
+            if (!stream.isCancelled()) {
+                stream.onError(GrpcFailures.exception(failure));
+            }
+            if (failure instanceof Error fatal) {
+                throw fatal;
+            }
         }
     }
 
@@ -101,7 +115,9 @@ public final class QueryGrpcService extends QueryServiceGrpc.QueryServiceImplBas
         FrameColumnReader[] columns = ResultCells.readers(frame);
         for (int rowIndex = 0; rowIndex < frame.rowCount(); rowIndex++) {
             var row = Row.newBuilder();
-            if ((rowIndex & 1023) == 0) QueryCancellation.requireCurrentActive();
+            if ((rowIndex & 1023) == 0) {
+                QueryCancellation.requireCurrentActive();
+            }
             for (FrameColumnReader column : columns) {
                 cells.startCell();
                 ResultCells.visit(column, rowIndex, cells);
@@ -114,7 +130,9 @@ public final class QueryGrpcService extends QueryServiceGrpc.QueryServiceImplBas
             }
             chunk.addRows(encoded); chunkBytes += encodedBytes;
         }
-        if (chunk.getRowsCount() > 0) send(stream, ready, chunk.build());
+        if (chunk.getRowsCount() > 0) {
+            send(stream, ready, chunk.build());
+        }
     }
     private static void send(ServerCallStreamObserver<QueryChunk> stream, Semaphore ready, QueryChunk chunk) {
         // Consume old readiness signals before checking stream state. A later callback can wake
@@ -128,7 +146,9 @@ public final class QueryGrpcService extends QueryServiceGrpc.QueryServiceImplBas
                 throw Status.CANCELLED.asRuntimeException();
             }
         }
-        if (stream.isCancelled()) throw Status.CANCELLED.asRuntimeException();
+        if (stream.isCancelled()) {
+            throw Status.CANCELLED.asRuntimeException();
+        }
         stream.onNext(chunk);
     }
     @Override public void close() {

@@ -105,7 +105,9 @@ final class TypedAggregationGroups {
         int nextWord = 0;
         int nextObject = 0;
         for (int dimension = 0; dimension < dimensionCount; dimension++) {
-            if (dimensionColumns[dimension] < 0) continue;
+            if (dimensionColumns[dimension] < 0) {
+                continue;
+            }
             // A time dimension is floored to an epoch-second bucket start and kept as a LONG.
             keyStorageTypes[dimension] = timeDimensions[dimension] ? ColumnType.LONG : dimensionTypes[dimension];
             if (isObjectStored(keyStorageTypes[dimension])) dimensionObjectOffsets[dimension] = nextObject++;
@@ -139,7 +141,9 @@ final class TypedAggregationGroups {
         }
         computeRowHashes(input, rowCount, rowHashes);
         for (int row = 0; row < rowCount; row++) {
-            if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+            if ((row & 1023) == 0) {
+                QueryCancellation.requireCurrentActive();
+            }
             if (ownsHash(rowHashes[row])) {
                 int group = findOrCreate(input, row, rowHashes[row]);
                 accumulateRow(input, row, group);
@@ -161,7 +165,9 @@ final class TypedAggregationGroups {
         computeRowHashes(input, rowCount, frame.hashes);
         Arrays.fill(frame.offsets, 0);
         for (int row = 0; row < rowCount; row++) {
-            if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+            if ((row & 1023) == 0) {
+                QueryCancellation.requireCurrentActive();
+            }
             frame.offsets[partitionForHash(frame.hashes[row], partitionCount) + 1]++;
         }
         for (int partition = 0; partition < partitionCount; partition++) {
@@ -169,7 +175,9 @@ final class TypedAggregationGroups {
         }
         int[] cursors = Arrays.copyOf(frame.offsets, partitionCount);
         for (int row = 0; row < rowCount; row++) {
-            if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+            if ((row & 1023) == 0) {
+                QueryCancellation.requireCurrentActive();
+            }
             int partition = partitionForHash(frame.hashes[row], partitionCount);
             frame.rows[cursors[partition]++] = row;
         }
@@ -189,7 +197,9 @@ final class TypedAggregationGroups {
             work[chunk] = CompletableFuture.runAsync(QueryExecutionScope.propagate(() -> {
                 computeRowHashes(frame.columns, start, end, frame.hashes);
                 for (int row = start; row < end; row++) {
-                    if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+                    if ((row & 1023) == 0) {
+                        QueryCancellation.requireCurrentActive();
+                    }
                     counts[partitionForHash(frame.hashes[row], partitionCount)]++;
                 }
             }), executor);
@@ -214,7 +224,9 @@ final class TypedAggregationGroups {
                 int[] positions = cursors[chunk];
                 scattered[chunk] = CompletableFuture.runAsync(QueryExecutionScope.propagate(() -> {
                     for (int row = start; row < end; row++) {
-                        if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+                        if ((row & 1023) == 0) {
+                            QueryCancellation.requireCurrentActive();
+                        }
                         int partition = partitionForHash(frame.hashes[row], partitionCount);
                         frame.rows[positions[partition]++] = row;
                     }
@@ -229,7 +241,9 @@ final class TypedAggregationGroups {
         int start = frame.offsets[partitionIndex];
         int count = frame.offsets[partitionIndex + 1] - start;
         for (int position = 0; position < count; position++) {
-            if ((position & 1023) == 0) QueryCancellation.requireCurrentActive();
+            if ((position & 1023) == 0) {
+                QueryCancellation.requireCurrentActive();
+            }
             int row = frame.rows[start + position];
             int group = findOrCreate(frame.columns, row, frame.hashes[row]);
             accumulateRow(frame.columns, row, group);
@@ -247,20 +261,26 @@ final class TypedAggregationGroups {
             int column = dimensionColumns[dimension];
             if (column < 0) {
                 for (int row = start; row < end; row++) {
-                    if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+                    if ((row & 1023) == 0) {
+                        QueryCancellation.requireCurrentActive();
+                    }
                     hashes[row] = mixHash(hashes[row], NULL_KEY_HASH);
                 }
                 continue;
             }
             FrameColumnReader reader = input[column];
             for (int row = start; row < end; row++) {
-                if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+                if ((row & 1023) == 0) {
+                    QueryCancellation.requireCurrentActive();
+                }
                 long keyHash = reader.isNullAt(row) ? NULL_KEY_HASH : keyHash(reader, row, dimension);
                 hashes[row] = mixHash(hashes[row], keyHash);
             }
         }
         for (int row = start; row < end; row++) {
-            if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+            if ((row & 1023) == 0) {
+                QueryCancellation.requireCurrentActive();
+            }
             hashes[row] = finalizeHash(hashes[row]);
         }
     }
@@ -276,7 +296,9 @@ final class TypedAggregationGroups {
     }
 
     private long keyHash(FrameColumnReader reader, int row, int dimension) {
-        if (isWordStored(dimension)) return storedDimensionWord(reader, row, dimension);
+        if (isWordStored(dimension)) {
+            return storedDimensionWord(reader, row, dimension);
+        }
         return dimensionTypes[dimension] == ColumnType.STRING
                 ? reader.stringValue(row).hashCode()
                 : SparkValues.canonicalDecimal(reader.decimalValue(row)).hashCode();
@@ -288,7 +310,9 @@ final class TypedAggregationGroups {
 
     /** A primitive key as stored and compared: the floored bucket, the LONG value, or the canonical DOUBLE's bits. */
     private long storedDimensionWord(FrameColumnReader reader, int row, int dimension) {
-        if (timeDimensions[dimension]) return timeValue(reader, row, dimension);
+        if (timeDimensions[dimension]) {
+            return timeValue(reader, row, dimension);
+        }
         return dimensionTypes[dimension] == ColumnType.LONG
                 ? reader.longValue(row)
                 : Double.doubleToRawLongBits(SparkValues.canonicalDouble(reader.doubleValue(row)));
@@ -308,14 +332,18 @@ final class TypedAggregationGroups {
         int slot = (int) hash & slotMask;
         for (long entry = slots[slot]; entry != EMPTY_SLOT; entry = slots[slot]) {
             int group = (int) entry - 1;
-            if (entry >>> Integer.SIZE == hashTag && sameDimensions(group, input, row)) return group;
+            if (entry >>> Integer.SIZE == hashTag && sameDimensions(group, input, row)) {
+                return group;
+            }
             slot = (slot + 1) & slotMask;
         }
         // Leave 20% of tag slots empty; payload pages do not move when this smaller index grows.
         if ((groupCount + 1L) * 5 > slots.length * 4L) {
             growSlots();
             slot = (int) hash & slotMask;
-            while (slots[slot] != EMPTY_SLOT) slot = (slot + 1) & slotMask;
+            while (slots[slot] != EMPTY_SLOT) {
+                slot = (slot + 1) & slotMask;
+            }
         }
         int group = groupCount++;
         ensurePage(group);
@@ -331,7 +359,9 @@ final class TypedAggregationGroups {
             wordPages = Arrays.copyOf(wordPages, page * 2);
             objectPages = Arrays.copyOf(objectPages, page * 2);
         }
-        if (wordPages[page] != null && (page != 0 || (group + 1) * wordsPerGroup <= wordPages[page].length)) return;
+        if (wordPages[page] != null && (page != 0 || (group + 1) * wordsPerGroup <= wordPages[page].length)) {
+            return;
+        }
         int capacity = page == 0 ? Math.min(GROUPS_PER_PAGE,
                 wordPages[0] == null ? 16 : wordPages[0].length / wordsPerGroup * 2) : GROUPS_PER_PAGE;
         wordPages[page] = wordPages[page] == null ? new long[capacity * wordsPerGroup]
@@ -347,7 +377,9 @@ final class TypedAggregationGroups {
         int wordBase = wordBase(group);
         for (int dimension = 0; dimension < dimensionColumns.length; dimension++) {
             int column = dimensionColumns[dimension];
-            if (column < 0 || input[column].isNullAt(row)) continue;
+            if (column < 0 || input[column].isNullAt(row)) {
+                continue;
+            }
             setFlag(words, wordBase, dimension);
             FrameColumnReader reader = input[column];
             if (isWordStored(dimension)) {
@@ -364,11 +396,17 @@ final class TypedAggregationGroups {
         int wordBase = wordBase(group);
         for (int dimension = 0; dimension < dimensionColumns.length; dimension++) {
             int column = dimensionColumns[dimension];
-            if (column < 0) continue;
+            if (column < 0) {
+                continue;
+            }
             FrameColumnReader reader = input[column];
             boolean present = !reader.isNullAt(row);
-            if (present != hasFlag(words, wordBase, dimension)) return false;
-            if (present && !sameDimensionValue(group, words, wordBase, reader, row, dimension)) return false;
+            if (present != hasFlag(words, wordBase, dimension)) {
+                return false;
+            }
+            if (present && !sameDimensionValue(group, words, wordBase, reader, row, dimension)) {
+                return false;
+            }
         }
         return true;
     }
@@ -400,7 +438,9 @@ final class TypedAggregationGroups {
         int base = wordBase(group);
         for (int measure = 0; measure < measureColumns.length; measure++) {
             FrameColumnReader column = input[measureColumns[measure]];
-            if (column.isNullAt(row)) continue;
+            if (column.isNullAt(row)) {
+                continue;
+            }
             int flag = measureFlag(measure);
             boolean initialized = hasFlag(words, base, flag);
             int slot = base + measureWordOffsets[measure];
@@ -440,7 +480,9 @@ final class TypedAggregationGroups {
                     }
                 }
             }
-            if (!initialized) setFlag(words, base, flag);
+            if (!initialized) {
+                setFlag(words, base, flag);
+            }
         }
     }
 
@@ -451,11 +493,15 @@ final class TypedAggregationGroups {
         long[] grownSlots = new long[slots.length * 2];
         int grownMask = grownSlots.length - 1;
         for (long entry : slots) {
-            if (entry == EMPTY_SLOT) continue;
+            if (entry == EMPTY_SLOT) {
+                continue;
+            }
             int group = (int) entry - 1;
             long storedHash = wordPage(group)[wordBase(group) + hashWordOffset];
             int slot = (int) (packedHash ? storedHash >>> 32 : storedHash) & grownMask;
-            while (grownSlots[slot] != EMPTY_SLOT) slot = (slot + 1) & grownMask;
+            while (grownSlots[slot] != EMPTY_SLOT) {
+                slot = (slot + 1) & grownMask;
+            }
             grownSlots[slot] = entry;
         }
         slots = grownSlots;
@@ -479,7 +525,9 @@ final class TypedAggregationGroups {
     int compareWithGroupOf(int group, TypedAggregationGroups otherPartition, int otherGroup, int dimensionCount) {
         for (int dimension = 0; dimension < dimensionCount; dimension++) {
             int comparison = compareDimension(group, otherPartition, otherGroup, dimension);
-            if (comparison != 0) return comparison;
+            if (comparison != 0) {
+                return comparison;
+            }
         }
         return 0;
     }
@@ -487,7 +535,9 @@ final class TypedAggregationGroups {
     private int compareDimension(int group, TypedAggregationGroups otherPartition, int otherGroup, int dimension) {
         boolean present = isDimensionPresent(group, dimension);
         boolean otherPresent = otherPartition.isDimensionPresent(otherGroup, dimension);
-        if (!present || !otherPresent) return present == otherPresent ? 0 : present ? 1 : -1;
+        if (!present || !otherPresent) {
+            return present == otherPresent ? 0 : present ? 1 : -1;
+        }
         return switch (keyStorageTypes[dimension]) {
             case LONG -> Long.compare(dimensionWord(group, dimension), otherPartition.dimensionWord(otherGroup, dimension));
             case DOUBLE -> Double.compare(Double.longBitsToDouble(dimensionWord(group, dimension)),

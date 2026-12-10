@@ -84,9 +84,14 @@ public final class CubeShapeCatalog {
     /** The production shape includes source and output aliases, both required for safe reuse. */
     public static QueryShape shapeOf(CanonicalQueryObject query) {
         HashComponents components = query.hashComponents();
-        return new QueryShape(new HashSet<>(components.groupBy()), new HashSet<>(components.filters()),
-                new HashSet<>(components.aggregates()), new HashSet<>(query.sourceSignature()),
-                query.metadata().measureAggregates(), query.projectionSignature());
+        return QueryShape.builder()
+                .groupBy(new HashSet<>(components.groupBy()))
+                .filters(new HashSet<>(components.filters()))
+                .aggregates(new HashSet<>(components.aggregates()))
+                .sources(new HashSet<>(query.sourceSignature()))
+                .outputAggregates(query.metadata().measureAggregates())
+                .projectionSignature(query.projectionSignature())
+                .build();
     }
 
     /**

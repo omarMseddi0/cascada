@@ -21,6 +21,10 @@
     </description>
 
     <dependencies>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+        </dependency>
         <dependency><groupId>com.cascada</groupId><artifactId>cascada-lib-spark-config</artifactId></dependency>
         <dependency>
             <groupId>io.fabric8</groupId>

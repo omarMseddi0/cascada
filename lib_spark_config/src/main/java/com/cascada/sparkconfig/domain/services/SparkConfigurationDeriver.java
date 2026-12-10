@@ -43,7 +43,13 @@ public final class SparkConfigurationDeriver implements DeriveSparkConfiguration
                     + SparkReference.MINIMUM_GLUTEN_EXECUTOR_RAM_GIGABYTES + " GiB executor RAM");
         }
         int initialExecutors = SparkReference.initialExecutors(placement.minimumExecutors(), placement.maximumExecutors());
-        return new SparkExecutorPlan(memory, cores, SparkReference.executorLimitCores(cores),
-                placement, initialExecutors, glutenEnabled);
+        return SparkExecutorPlan.builder()
+                .memory(memory)
+                .executorCores(cores)
+                .executorCoreLimit(SparkReference.executorLimitCores(cores))
+                .placement(placement)
+                .initialExecutors(initialExecutors)
+                .glutenEnabled(glutenEnabled)
+                .build();
     }
 }

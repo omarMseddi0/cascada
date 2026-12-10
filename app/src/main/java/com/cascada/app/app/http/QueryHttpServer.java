@@ -32,7 +32,11 @@ public final class QueryHttpServer implements AutoCloseable {
     private boolean started;
 
     public QueryHttpServer(int port, ExecuteLogicalQueryUseCase queries) throws IOException {
-        this(new ServerSettings(port, port == 9090 ? 9091 : 9090, java.time.Duration.ofSeconds(30)), queries);
+        this(ServerSettings.builder()
+                .httpPort(port)
+                .grpcPort(port == 9090 ? 9091 : 9090)
+                .shutdownTimeout(java.time.Duration.ofSeconds(30))
+                .build(), queries);
     }
     public QueryHttpServer(ServerSettings settings, ExecuteLogicalQueryUseCase queries) throws IOException {
         this.settings = settings;

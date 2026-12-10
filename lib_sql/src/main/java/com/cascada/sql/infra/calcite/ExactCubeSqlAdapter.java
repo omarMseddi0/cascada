@@ -246,10 +246,23 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         require(topLevel || (order.isEmpty() && limit == null));
 
         String outerSql = topLevel ? null : relations.statement(path, inner, outerToken);
-        return new ExactCubeQuery(path, timeColumn, new CubeInterval(lower, upper),
-                String.join(" AND ", predicates.stream().map(p -> "(" + p + ")").toList()),
-                predicateTypes, allKeyFilters ? List.copyOf(keyFilters) : List.of(),
-                grain, groupAliases, input, measures, projections, order, limit, outerSql, outerToken);
+        return ExactCubeQuery.builder()
+                .path(path)
+                .timeColumn(timeColumn)
+                .interval(new CubeInterval(lower, upper))
+                .predicate(String.join(" AND ", predicates.stream().map(p -> "(" + p + ")").toList()))
+                .predicateTypes(predicateTypes)
+                .keyFilters(allKeyFilters ? List.copyOf(keyFilters) : List.of())
+                .grain(grain)
+                .groupAliases(groupAliases)
+                .input(input)
+                .measures(measures)
+                .projections(projections)
+                .order(order)
+                .limit(limit)
+                .outerSql(outerSql)
+                .outerRelation(outerToken)
+                .build();
     }
 
     private static boolean coreSelect(SqlSelect select) {

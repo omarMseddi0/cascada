@@ -179,9 +179,14 @@ public final class CascadaEngineFactory implements AutoCloseable {
         return new WarmingOrchestrator(cacheBackend, queryExecutor, gapQueryRewriter,
                 new WarmingQueue(warming.maximumPatterns()), popularityTracker, coverageIndex, sql.canonicalizer(),
                 createDataChangeDetector(), cubeCatalog,
-                new WarmingConfiguration(settings.cacheExecution().bucketSeconds(), settings.warmingTopNQueries(),
-                        warming.maximumPatterns(), warming.lookback(), applicationSettings.cacheSafety().maximumCachedRows(),
-                        settings.cacheExecution().fixedStepSeconds()),
+                WarmingConfiguration.builder()
+                        .bucketSeconds(settings.cacheExecution().bucketSeconds())
+                        .topNQueries(settings.warmingTopNQueries())
+                        .maximumPatterns(warming.maximumPatterns())
+                        .bucketTimeToLive(warming.lookback())
+                        .maximumCachedRows(applicationSettings.cacheSafety().maximumCachedRows())
+                        .fixedStepSeconds(settings.cacheExecution().fixedStepSeconds())
+                        .build(),
                 Clock.systemUTC(), safetyConfiguration, certifiedWarming, bucketSources);
     }
 
@@ -208,7 +213,12 @@ public final class CascadaEngineFactory implements AutoCloseable {
         if (!applicationSettings.tables().isEmpty()) {
             TableCatalog catalog = new TableCatalog();
             applicationSettings.tables().forEach(table -> catalog.register(
-                    new RegisteredTable(table.logicalName(), table.deltaPath(), table.columnMappings(), table.timeColumns())));
+                    RegisteredTable.builder()
+                            .logicalTableName(table.logicalName())
+                            .deltaPath(table.deltaPath())
+                            .logicalToPhysicalColumn(table.columnMappings())
+                            .logicalTimeColumns(table.timeColumns())
+                            .build()));
             return catalog;
         }
         return new TableCatalog().register(RegisteredTable.of(

@@ -4,6 +4,7 @@ import com.cascada.cache.domain.models.merge.AggregateFunction;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import lombok.Builder;
 
 /**
  * Out-of-band facts about a query that the cache needs but that are not part of the logic
@@ -25,6 +26,7 @@ import java.util.Optional;
  *                          to name sniffing only for columns absent from this map (e.g. objects built
  *                          before canonicalization carried it).
  */
+@Builder(toBuilder = true)
 public record QueryMetadata(boolean isTimeSeries, long stalenessToleranceMillis, List<String> originalAggregates,
                             Map<String, String> compositeAliases, Optional<Integer> userStepSeconds,
                             boolean preserveRawTimeSeries, List<String> aggregateSpecs,
@@ -79,37 +81,45 @@ public record QueryMetadata(boolean isTimeSeries, long stalenessToleranceMillis,
     }
 
     public QueryMetadata withOriginalAggregates(List<String> aggregates) {
-        return new QueryMetadata(isTimeSeries, stalenessToleranceMillis, aggregates, compositeAliases, userStepSeconds,
-                preserveRawTimeSeries, aggregateSpecs, measureAggregates, usesHotBatch, compositeFormulas);
+        return toBuilder()
+                .originalAggregates(aggregates)
+                .build();
     }
 
     public QueryMetadata withCompositeAliases(Map<String, String> aliases) {
-        return new QueryMetadata(isTimeSeries, stalenessToleranceMillis, originalAggregates, aliases, userStepSeconds,
-                preserveRawTimeSeries, aggregateSpecs, measureAggregates, usesHotBatch, aliases.equals(compositeAliases) ? compositeFormulas : Map.of());
+        return toBuilder()
+                .compositeAliases(aliases)
+                .compositeFormulas(aliases.equals(compositeAliases) ? compositeFormulas : Map.of())
+                .build();
     }
 
     public QueryMetadata withAggregateSpecs(List<String> specs) {
-        return new QueryMetadata(isTimeSeries, stalenessToleranceMillis, originalAggregates, compositeAliases,
-                userStepSeconds, preserveRawTimeSeries, specs, measureAggregates, usesHotBatch, compositeFormulas);
+        return toBuilder()
+                .aggregateSpecs(specs)
+                .build();
     }
 
     public QueryMetadata withMeasureAggregates(Map<String, AggregateFunction> aggregates) {
-        return new QueryMetadata(isTimeSeries, stalenessToleranceMillis, originalAggregates, compositeAliases,
-                userStepSeconds, preserveRawTimeSeries, aggregateSpecs, aggregates, usesHotBatch, compositeFormulas);
+        return toBuilder()
+                .measureAggregates(aggregates)
+                .build();
     }
 
     public QueryMetadata withUsesHotBatch(boolean value) {
-        return new QueryMetadata(isTimeSeries, stalenessToleranceMillis, originalAggregates, compositeAliases,
-                userStepSeconds, preserveRawTimeSeries, aggregateSpecs, measureAggregates, value, compositeFormulas);
+        return toBuilder()
+                .usesHotBatch(value)
+                .build();
     }
 
     public QueryMetadata withStalenessToleranceMillis(long tolerance) {
-        return new QueryMetadata(isTimeSeries, tolerance, originalAggregates, compositeAliases, userStepSeconds,
-                preserveRawTimeSeries, aggregateSpecs, measureAggregates, usesHotBatch, compositeFormulas);
+        return toBuilder()
+                .stalenessToleranceMillis(tolerance)
+                .build();
     }
     public QueryMetadata withCompositeFormulas(Map<String, CompositeFormula> formulas) {
-        return new QueryMetadata(isTimeSeries, stalenessToleranceMillis, originalAggregates, compositeAliases,
-                userStepSeconds, preserveRawTimeSeries, aggregateSpecs, measureAggregates, usesHotBatch, formulas);
+        return toBuilder()
+                .compositeFormulas(formulas)
+                .build();
     }
 
 }

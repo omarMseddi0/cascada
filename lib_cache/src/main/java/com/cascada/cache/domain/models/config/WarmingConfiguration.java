@@ -2,11 +2,13 @@ package com.cascada.cache.domain.models.config;
 
 import java.time.Duration;
 import java.util.Objects;
+import lombok.Builder;
 
 /**
  * Warming knobs: bucket width, Layer-2 depth, pattern retention, how long a warmed bucket lives, and the
  * largest frame worth storing (a near-unique GROUP BY would otherwise fill the cache tier).
  */
+@Builder
 public record WarmingConfiguration(long bucketSeconds, int topNQueries, int maximumPatterns,
                                    Duration bucketTimeToLive, int maximumCachedRows, int fixedStepSeconds) {
 

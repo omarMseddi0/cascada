@@ -1,6 +1,7 @@
 package com.cascada.cache.domain.models.hashing;
 
 import java.util.List;
+import lombok.Builder;
 
 /**
  * The time-independent "DNA" of a query that feeds the logic hash: the group-by columns,
@@ -11,6 +12,7 @@ import java.util.List;
  * them, so that reordering group-by columns or filters does not change the resulting hash
  * (ARCHITECTURE §"Hashing determinism").
  */
+@Builder
 public record HashComponents(List<String> groupBy, List<String> aggregates, List<String> filters, int step) {
 
     public HashComponents {
@@ -20,10 +22,20 @@ public record HashComponents(List<String> groupBy, List<String> aggregates, List
     }
 
     public static HashComponents of(List<String> groupBy, List<String> aggregates, List<String> filters) {
-        return new HashComponents(groupBy, aggregates, filters, 0);
+        return HashComponents.builder()
+                .groupBy(groupBy)
+                .aggregates(aggregates)
+                .filters(filters)
+                .step(0)
+                .build();
     }
 
     public HashComponents withStep(int newStep) {
-        return new HashComponents(groupBy, aggregates, filters, newStep);
+        return HashComponents.builder()
+                .groupBy(groupBy)
+                .aggregates(aggregates)
+                .filters(filters)
+                .step(newStep)
+                .build();
     }
 }

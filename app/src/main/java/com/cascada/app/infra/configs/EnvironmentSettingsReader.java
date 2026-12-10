@@ -25,11 +25,16 @@ public final class EnvironmentSettingsReader {
         var cache = SettingValues.section(configuration, "cache");
         var engine = SettingValues.section(configuration, "engine");
         var warming = SettingValues.section(configuration, "warming");
-        CacheExecutionConfiguration cacheExecution = new CacheExecutionConfiguration(
-                longSetting("CASCADA_BUCKET_SECONDS", SettingValues.jsonLong(cache, "bucketSeconds", defaults.cacheExecution().bucketSeconds())),
-                intSetting("CASCADA_FIXED_STEP_SECONDS", SettingValues.jsonInt(cache, "fixedStepSeconds", defaults.cacheExecution().fixedStepSeconds())),
-                setting("CASCADA_TIME_COLUMN", SettingValues.jsonText(cache, "timeColumnName", defaults.cacheExecution().timeColumnName())),
-                positiveIntSetting("CASCADA_MERGE_WORKERS", SettingValues.jsonInt(cache, "mergeWorkers", defaults.cacheExecution().mergeWorkerCount())));
+        CacheExecutionConfiguration cacheExecution = CacheExecutionConfiguration.builder()
+                .bucketSeconds(longSetting("CASCADA_BUCKET_SECONDS",
+                        SettingValues.jsonLong(cache, "bucketSeconds", defaults.cacheExecution().bucketSeconds())))
+                .fixedStepSeconds(intSetting("CASCADA_FIXED_STEP_SECONDS",
+                        SettingValues.jsonInt(cache, "fixedStepSeconds", defaults.cacheExecution().fixedStepSeconds())))
+                .timeColumnName(setting("CASCADA_TIME_COLUMN",
+                        SettingValues.jsonText(cache, "timeColumnName", defaults.cacheExecution().timeColumnName())))
+                .mergeWorkerCount(positiveIntSetting("CASCADA_MERGE_WORKERS",
+                        SettingValues.jsonInt(cache, "mergeWorkers", defaults.cacheExecution().mergeWorkerCount())))
+                .build();
 
         String backend = setting("CASCADA_CACHE_BACKEND", SettingValues.jsonText(cache, "backend", "valkey"));
         if (!backend.trim().equalsIgnoreCase("valkey")) {
@@ -37,13 +42,17 @@ public final class EnvironmentSettingsReader {
         }
         boolean localSpark = localSparkMode(setting("CASCADA_RUN_MODE", SettingValues.jsonText(engine, "runMode", "local")));
 
-        return new EngineSettings(
-                cacheExecution,
-                setting("REDIS_URL", SettingValues.jsonText(cache, "redisUri", defaults.redisUri())),
-                setting("CASCADA_MAIN_TABLE_NAME", SettingValues.jsonText(engine, "mainTableName", defaults.mainTableName())),
-                setting("CASCADA_MAIN_TABLE_PATH", SettingValues.jsonText(engine, "mainTablePath", defaults.mainTablePath())),
-                localSpark,
-                intSetting("CASCADA_WARMING_TOP_N", SettingValues.jsonInt(warming, "topNQueries", defaults.warmingTopNQueries())));
+        return EngineSettings.builder()
+                .cacheExecution(cacheExecution)
+                .redisUri(setting("REDIS_URL", SettingValues.jsonText(cache, "redisUri", defaults.redisUri())))
+                .mainTableName(setting("CASCADA_MAIN_TABLE_NAME",
+                        SettingValues.jsonText(engine, "mainTableName", defaults.mainTableName())))
+                .mainTablePath(setting("CASCADA_MAIN_TABLE_PATH",
+                        SettingValues.jsonText(engine, "mainTablePath", defaults.mainTablePath())))
+                .useLocalSpark(localSpark)
+                .warmingTopNQueries(intSetting("CASCADA_WARMING_TOP_N",
+                        SettingValues.jsonInt(warming, "topNQueries", defaults.warmingTopNQueries())))
+                .build();
     }
 
     public static ExactCubeSettings readProcessExactCubeSettings() {

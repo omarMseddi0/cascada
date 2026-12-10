@@ -4,6 +4,7 @@ import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
 import com.cascada.cache.domain.models.time.CacheTimeConstants;
 import java.util.Optional;
 import java.util.Set;
+import lombok.Builder;
 
 /**
  * The inputs the safety rules read. Ported from the {@code config} / {@code cache_settings}
@@ -20,6 +21,7 @@ import java.util.Set;
  * @param cacheBucketHours                the bucket width in hours (default 24)
  * @param minimumCacheableTimeRangeSeconds optional floor on query duration; empty disables the check
  */
+@Builder(toBuilder = true)
 public record CacheConfiguration(Set<String> impossibleAggregates, Set<String> highCardinalityColumns,
                                  Set<String> liquidClusteredFilterColumns, int fixedStepSeconds,
                                  int cacheBucketHours, Optional<Long> minimumCacheableTimeRangeSeconds) {
@@ -41,13 +43,14 @@ public record CacheConfiguration(Set<String> impossibleAggregates, Set<String> h
 
     /** A sensible default: the holistic-aggregate denylist, day buckets, the platform fixed step. */
     public static CacheConfiguration defaults() {
-        return new CacheConfiguration(
-                HOLISTIC_AGGREGATE_MARKERS,
-                Set.of(),
-                Set.of(),
-                CacheTimeConstants.DEFAULT_CACHE_STEP_SECONDS,
-                24,
-                Optional.empty());
+        return CacheConfiguration.builder()
+                .impossibleAggregates(HOLISTIC_AGGREGATE_MARKERS)
+                .highCardinalityColumns(Set.of())
+                .liquidClusteredFilterColumns(Set.of())
+                .fixedStepSeconds(CacheTimeConstants.DEFAULT_CACHE_STEP_SECONDS)
+                .cacheBucketHours(24)
+                .minimumCacheableTimeRangeSeconds(Optional.empty())
+                .build();
     }
 
     /** Resolves safety rules for the cache's configured storage grain. */
@@ -59,23 +62,31 @@ public record CacheConfiguration(Set<String> impossibleAggregates, Set<String> h
         if (bucketSeconds % 3_600L != 0) {
             throw new IllegalArgumentException("CASCADA_BUCKET_SECONDS must be a whole number of hours");
         }
-        return new CacheConfiguration(HOLISTIC_AGGREGATE_MARKERS, highCardinalityColumns,
-                liquidClusteredFilterColumns, execution.fixedStepSeconds(), Math.toIntExact(bucketSeconds / 3_600L),
-                Optional.ofNullable(minimumCacheableTimeRangeSeconds));
+        return CacheConfiguration.builder()
+                .impossibleAggregates(HOLISTIC_AGGREGATE_MARKERS)
+                .highCardinalityColumns(highCardinalityColumns)
+                .liquidClusteredFilterColumns(liquidClusteredFilterColumns)
+                .fixedStepSeconds(execution.fixedStepSeconds())
+                .cacheBucketHours(Math.toIntExact(bucketSeconds / 3_600L))
+                .minimumCacheableTimeRangeSeconds(Optional.ofNullable(minimumCacheableTimeRangeSeconds))
+                .build();
     }
 
     public CacheConfiguration withHighCardinalityColumns(Set<String> columns) {
-        return new CacheConfiguration(impossibleAggregates, columns, liquidClusteredFilterColumns,
-                fixedStepSeconds, cacheBucketHours, minimumCacheableTimeRangeSeconds);
+        return toBuilder()
+                .highCardinalityColumns(columns)
+                .build();
     }
 
     public CacheConfiguration withLiquidClusteredFilterColumns(Set<String> columns) {
-        return new CacheConfiguration(impossibleAggregates, highCardinalityColumns, columns,
-                fixedStepSeconds, cacheBucketHours, minimumCacheableTimeRangeSeconds);
+        return toBuilder()
+                .liquidClusteredFilterColumns(columns)
+                .build();
     }
 
     public CacheConfiguration withMinimumCacheableTimeRangeSeconds(long seconds) {
-        return new CacheConfiguration(impossibleAggregates, highCardinalityColumns, liquidClusteredFilterColumns,
-                fixedStepSeconds, cacheBucketHours, Optional.of(seconds));
+        return toBuilder()
+                .minimumCacheableTimeRangeSeconds(Optional.of(seconds))
+                .build();
     }
 }

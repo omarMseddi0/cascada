@@ -26,12 +26,6 @@
         </extensions>
         <plugins>
             <plugin>
-                <groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId>
-                <configuration><annotationProcessorPaths><path>
-                    <groupId>org.projectlombok</groupId><artifactId>lombok</artifactId><version>${lombok.version}</version>
-                </path></annotationProcessorPaths></configuration>
-            </plugin>
-            <plugin>
                 <groupId>org.xolstice.maven.plugins</groupId>
                 <artifactId>protobuf-maven-plugin</artifactId>
                 <version>0.6.1</version>
@@ -80,7 +74,7 @@
     <dependencies>
         <dependency><groupId>com.google.protobuf</groupId><artifactId>protobuf-java</artifactId><version>${protobuf.version}</version></dependency>
         <dependency><groupId>com.fasterxml.jackson.module</groupId><artifactId>jackson-module-scala_2.13</artifactId><version>${jackson.version}</version></dependency>
-        <dependency><groupId>org.projectlombok</groupId><artifactId>lombok</artifactId><version>${lombok.version}</version><scope>provided</scope></dependency>
+        <dependency><groupId>org.projectlombok</groupId><artifactId>lombok</artifactId></dependency>
         <dependency><groupId>com.cascada</groupId><artifactId>cascada-lib-fabric</artifactId></dependency>
         <dependency>
             <groupId>io.grpc</groupId>

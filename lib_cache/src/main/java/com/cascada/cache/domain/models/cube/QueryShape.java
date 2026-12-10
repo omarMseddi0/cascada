@@ -4,12 +4,14 @@ import com.cascada.cache.domain.models.merge.AggregateFunction;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import lombok.Builder;
 
 /**
  * The "shape" of a query for cube subsumption (ARCHITECTURE §4): its group-by set, filter set, and
  * aggregate set. Two queries with the same shape hit the same cache entry; a coarser shape can answer
  * a finer one by roll-up and filter-down.
  */
+@Builder
 public record QueryShape(Set<String> groupBy, Set<String> filters, Set<String> aggregates,
                          Set<String> sources, Map<String, AggregateFunction> outputAggregates,
                          List<String> projectionSignature) {

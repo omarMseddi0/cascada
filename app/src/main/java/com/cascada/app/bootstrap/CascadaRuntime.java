@@ -11,6 +11,7 @@ import com.cascada.app.app.schedulers.CacheWarmingScheduler;
 import com.cascada.app.app.schedulers.models.WarmingSettings;
 import com.cascada.app.infra.configs.CascadaEngineFactory;
 import com.cascada.app.infra.configs.models.ApplicationSettings;
+import com.cascada.app.infra.configs.models.CacheSafetySettings;
 import com.cascada.app.infra.configs.models.EngineSettings;
 import com.cascada.app.infra.execution.LazyQueryExecutor;
 import com.cascada.cache.domain.ports.out.QueryExecutorPort;
@@ -44,9 +45,16 @@ final class CascadaRuntime implements AutoCloseable {
 
     CascadaRuntime(EngineSettings settings, Supplier<? extends QueryExecutorPort> executorFactory,
                    int httpPort, int grpcPort) throws Exception {
-        this(settings, executorFactory, new ApplicationSettings(
-                new ServerSettings(httpPort, grpcPort, Duration.ofSeconds(30)),
-                WarmingSettings.defaults(), List.of()), null);
+        this(settings, executorFactory, ApplicationSettings.builder()
+                .server(ServerSettings.builder()
+                        .httpPort(httpPort)
+                        .grpcPort(grpcPort)
+                        .shutdownTimeout(Duration.ofSeconds(30))
+                        .build())
+                .warming(WarmingSettings.defaults())
+                .tables(List.of())
+                .cacheSafety(CacheSafetySettings.defaults())
+                .build(), null);
     }
 
     CascadaRuntime(EngineSettings settings, Supplier<? extends QueryExecutorPort> executorFactory,

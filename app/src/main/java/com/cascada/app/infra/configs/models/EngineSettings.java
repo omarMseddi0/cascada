@@ -2,8 +2,10 @@ package com.cascada.app.infra.configs.models;
 
 import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
 import java.util.Objects;
+import lombok.Builder;
 
 /** Immutable deployment settings, for Spark execution and Valkey storage. */
+@Builder
 public record EngineSettings(CacheExecutionConfiguration cacheExecution,
                              String redisUri,
                              String mainTableName,
@@ -26,12 +28,13 @@ public record EngineSettings(CacheExecutionConfiguration cacheExecution,
      * loopback Valkey, and the reference bucket/step configuration.
      */
     public static EngineSettings localDefaults() {
-        return new EngineSettings(
-                CacheExecutionConfiguration.defaults(),
-                "redis://localhost:6379",
-                "main_data_table",
-                "/tmp/cascada/main_data_table",
-                true,
-                50);
+        return EngineSettings.builder()
+                .cacheExecution(CacheExecutionConfiguration.defaults())
+                .redisUri("redis://localhost:6379")
+                .mainTableName("main_data_table")
+                .mainTablePath("/tmp/cascada/main_data_table")
+                .useLocalSpark(true)
+                .warmingTopNQueries(50)
+                .build();
     }
 }

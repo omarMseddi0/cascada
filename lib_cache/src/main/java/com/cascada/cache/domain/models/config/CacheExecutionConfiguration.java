@@ -1,12 +1,14 @@
 package com.cascada.cache.domain.models.config;
 
 import com.cascada.cache.domain.models.time.CacheTimeConstants;
+import lombok.Builder;
 
 /**
  * The few knobs the execution engine needs: the cache bucket width, the fixed internal storage step,
  * the physical time column name, and how many hash partitions merge one query's cached frames in
  * parallel. Defaults mirror the reference engine (24h buckets, 300s step, {@code ts}).
  */
+@Builder
 public record CacheExecutionConfiguration(long bucketSeconds, int fixedStepSeconds, String timeColumnName,
                                           int mergeWorkerCount) {
 

@@ -162,9 +162,15 @@ public final class SparkDeltaQueryExecutor implements LatestQueryExecutorPort, A
             };
             types.put(field.name(), type);
         }
-        return Optional.of(new ExactCubeSource(registeredPath, snapshot.metadata().id(),
-                snapshot.schema().json(), semantics(), accessScope, types,
-                Boolean.parseBoolean(sparkSession.conf().get("spark.sql.groupByAliases"))));
+        return Optional.of(ExactCubeSource.builder()
+                .path(registeredPath)
+                .tableId(snapshot.metadata().id())
+                .schema(snapshot.schema().json())
+                .semantics(semantics())
+                .accessScope(accessScope)
+                .types(types)
+                .groupByAliases(Boolean.parseBoolean(sparkSession.conf().get("spark.sql.groupByAliases")))
+                .build());
     }
 
     private String semantics() {

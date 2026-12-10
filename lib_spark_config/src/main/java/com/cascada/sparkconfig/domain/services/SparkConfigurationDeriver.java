@@ -18,13 +18,21 @@ public final class SparkConfigurationDeriver implements DeriveSparkConfiguration
         }
         int overhead = Math.max(1, randomAccessMemoryGigabytes / 10);
         if (!glutenOffHeapEnabled) {
-            return new SparkMemorySplit(randomAccessMemoryGigabytes - overhead, 0, overhead);
+            return SparkMemorySplit.builder()
+                    .heapGigabytes(randomAccessMemoryGigabytes - overhead)
+                    .offHeapGigabytes(0)
+                    .overheadGigabytes(overhead)
+                    .build();
         }
         // Reserve at least 1 GiB overhead, give the majority of the remainder to Velox off-heap.
         int remaining = randomAccessMemoryGigabytes - overhead;
         int offHeap = (int) (((long) remaining * 6) / 10);
         int heap = remaining - offHeap;
-        return new SparkMemorySplit(heap, offHeap, overhead);
+        return SparkMemorySplit.builder()
+                .heapGigabytes(heap)
+                .offHeapGigabytes(offHeap)
+                .overheadGigabytes(overhead)
+                .build();
     }
 
     @Override
@@ -43,7 +51,13 @@ public final class SparkConfigurationDeriver implements DeriveSparkConfiguration
                     + SparkReference.MINIMUM_GLUTEN_EXECUTOR_RAM_GIGABYTES + " GiB executor RAM");
         }
         int initialExecutors = SparkReference.initialExecutors(placement.minimumExecutors(), placement.maximumExecutors());
-        return new SparkExecutorPlan(memory, cores, SparkReference.executorLimitCores(cores),
-                placement, initialExecutors, glutenEnabled);
+        return SparkExecutorPlan.builder()
+                .memory(memory)
+                .executorCores(cores)
+                .executorCoreLimit(SparkReference.executorLimitCores(cores))
+                .placement(placement)
+                .initialExecutors(initialExecutors)
+                .glutenEnabled(glutenEnabled)
+                .build();
     }
 }

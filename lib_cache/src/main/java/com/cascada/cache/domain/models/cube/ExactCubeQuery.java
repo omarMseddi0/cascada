@@ -3,8 +3,10 @@ package com.cascada.cache.domain.models.cube;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import lombok.Builder;
 
 /** A restricted, source-local aggregate recognized in translated SQL. */
+@Builder
 public record ExactCubeQuery(String path, String timeColumn, CubeInterval interval, String predicate,
                              Map<String, CubePredicateType> predicateTypes, List<CubeKeyFilter> keyFilters,
                              List<String> grain, Set<String> groupAliases, String input, Set<CubeMeasure> measures,

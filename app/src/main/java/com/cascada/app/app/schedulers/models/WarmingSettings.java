@@ -1,6 +1,7 @@
 package com.cascada.app.app.schedulers.models;
 
 import java.time.Duration;
+import lombok.Builder;
 
 /**
  * Warming behaviour. {@code lookback} is both the warmed window and the bucket time-to-live, as in the
@@ -17,6 +18,7 @@ import java.time.Duration;
  * The validation columns determine which source changes the cache can detect.
  * {@code popularityRetention} is how long an unused query stays in the Layer-2 top-N.
  */
+@Builder
 public record WarmingSettings(boolean enabled, Duration interval, Duration lookback, int maximumPatterns,
                               String validationSql, Duration popularityRetention) {
 
@@ -34,7 +36,13 @@ public record WarmingSettings(boolean enabled, Duration interval, Duration lookb
     }
 
     public static WarmingSettings defaults() {
-        return new WarmingSettings(true, Duration.ofMinutes(5), Duration.ofDays(7), 10_000);
+        return WarmingSettings.builder()
+                .enabled(true)
+                .interval(Duration.ofMinutes(5))
+                .lookback(Duration.ofDays(7))
+                .maximumPatterns(10_000)
+                .popularityRetention(DEFAULT_POPULARITY_RETENTION)
+                .build();
     }
 
     public boolean hasValidationSql() {

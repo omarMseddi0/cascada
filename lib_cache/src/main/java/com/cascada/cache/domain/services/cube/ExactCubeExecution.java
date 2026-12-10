@@ -87,7 +87,12 @@ public final class ExactCubeExecution {
 
         var query = recognizedQuery.get();
         var source = observedSource.get();
-        var population = new CubePopulation(source, query.timeColumn(), query.predicate(), query.input());
+        var population = CubePopulation.builder()
+                .source(source)
+                .timeColumn(query.timeColumn())
+                .predicate(query.predicate())
+                .input(query.input())
+                .build();
         var rejection = ExactCubeEligibility.rejection(query, source, clock.instant().getEpochSecond());
         if (rejection.isPresent()) {
             return direct(physicalSql, rejection.orElseThrow(), List.of(), List.of(), 0);

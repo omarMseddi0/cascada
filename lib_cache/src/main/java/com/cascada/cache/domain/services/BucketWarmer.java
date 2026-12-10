@@ -62,8 +62,12 @@ final class BucketWarmer {
         String key = target.key();
         long bucketStart = target.range().startTimestampSeconds();
         Optional<String> generation = cacheBackend.warmingGeneration();
-        String bucketSql = gapQueryRewriter.buildStorageQuery(query.physicalSql(),
-                new GapPlan(Optional.empty(), List.of(), Optional.of(target.range())), configuration.fixedStepSeconds());
+        GapPlan gap = GapPlan.builder()
+                .head(Optional.empty())
+                .body(List.of())
+                .tail(Optional.of(target.range()))
+                .build();
+        String bucketSql = gapQueryRewriter.buildStorageQuery(query.physicalSql(), gap, configuration.fixedStepSeconds());
         ResultFrame frame;
         var certification = target.certification();
         if (certification.isEmpty()) {

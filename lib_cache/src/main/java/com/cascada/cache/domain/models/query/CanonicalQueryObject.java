@@ -4,6 +4,7 @@ import com.cascada.cache.domain.models.hashing.HashComponents;
 import com.cascada.cache.domain.models.time.TimeRange;
 import java.util.List;
 import java.util.Optional;
+import lombok.Builder;
 
 /**
  * The deterministic, lossless representation of a query's intent — the contract between the
@@ -22,6 +23,7 @@ import java.util.Optional;
  *                       {@code HAVING} (or different join keys, or {@code SELECT DISTINCT}) would
  *                       share a cache entry with its unfiltered sibling and serve wrong rows.
  */
+@Builder
 public record CanonicalQueryObject(HashComponents hashComponents, TimeRange timeRange,
                                    PostProcessing postProcessing, QueryMetadata metadata,
                                    String physicalSql, List<String> sourceSignature,

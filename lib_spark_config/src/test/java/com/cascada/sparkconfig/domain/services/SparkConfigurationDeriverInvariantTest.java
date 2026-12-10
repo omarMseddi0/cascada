@@ -53,8 +53,13 @@ class SparkConfigurationDeriverInvariantTest {
     @Property
     void limitCoresIsAlwaysExactlyOneAboveExecutorCores(
             @ForAll @IntRange(min = 1, max = 64) int processorCoreCount) {
-        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(new SparkSizingRequest(
-                16, processorCoreCount, ExecutorPlacement.SPREAD_ACROSS_NODES, WorkloadType.MIXED)));
+        var request = SparkSizingRequest.builder()
+                .ramGigabytes(16)
+                .executorCores(processorCoreCount)
+                .placement(ExecutorPlacement.SPREAD_ACROSS_NODES)
+                .workload(WorkloadType.MIXED)
+                .build();
+        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(request));
         int cores = Integer.parseInt(configuration.require("spark.executor.cores"));
         int limitCores = Integer.parseInt(configuration.require("spark.kubernetes.executor.limit.cores"));
         assertThat(limitCores).isEqualTo(cores + 1);
@@ -64,9 +69,13 @@ class SparkConfigurationDeriverInvariantTest {
     void parallelismKeysAlwaysAgree(
             @ForAll @IntRange(min = 4, max = 256) int randomAccessMemoryGigabytes,
             @ForAll @IntRange(min = 1, max = 64) int processorCoreCount) {
-        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(new SparkSizingRequest(
-                randomAccessMemoryGigabytes, processorCoreCount, ExecutorPlacement.DEDICATED_NODE_POOL,
-                WorkloadType.MIXED)));
+        var request = SparkSizingRequest.builder()
+                .ramGigabytes(randomAccessMemoryGigabytes)
+                .executorCores(processorCoreCount)
+                .placement(ExecutorPlacement.DEDICATED_NODE_POOL)
+                .workload(WorkloadType.MIXED)
+                .build();
+        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(request));
         assertThat(configuration.require("spark.default.parallelism"))
                 .isEqualTo(configuration.require("spark.sql.shuffle.partitions"));
     }
@@ -74,8 +83,13 @@ class SparkConfigurationDeriverInvariantTest {
     @Property
     void dynamicAllocationBoundsAreOrderedAndComeFromThePlacement(
             @ForAll ExecutorPlacement placement) {
-        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(new SparkSizingRequest(
-                16, 8, placement, WorkloadType.MIXED)));
+        var request = SparkSizingRequest.builder()
+                .ramGigabytes(16)
+                .executorCores(8)
+                .placement(placement)
+                .workload(WorkloadType.MIXED)
+                .build();
+        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(request));
         int minimum = Integer.parseInt(configuration.require("spark.dynamicAllocation.minExecutors"));
         int maximum = Integer.parseInt(configuration.require("spark.dynamicAllocation.maxExecutors"));
         assertThat(minimum).isEqualTo(placement.minimumExecutors());
@@ -87,8 +101,13 @@ class SparkConfigurationDeriverInvariantTest {
 
     @Test
     void adaptiveQueryExecutionAndArrowAreAlwaysOn() {
-        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(new SparkSizingRequest(
-                32, 8, ExecutorPlacement.SPOT_OK, WorkloadType.INTERACTIVE_DASHBOARD)));
+        var request = SparkSizingRequest.builder()
+                .ramGigabytes(32)
+                .executorCores(8)
+                .placement(ExecutorPlacement.SPOT_OK)
+                .workload(WorkloadType.INTERACTIVE_DASHBOARD)
+                .build();
+        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(request));
         assertThat(configuration.require("spark.sql.adaptive.enabled")).isEqualTo("true");
         assertThat(configuration.require("spark.sql.adaptive.skewJoin.enabled")).isEqualTo("true");
         assertThat(configuration.require("spark.sql.adaptive.coalescePartitions.enabled")).isEqualTo("true");
@@ -98,8 +117,13 @@ class SparkConfigurationDeriverInvariantTest {
 
     @Test
     void glutenWorkloadSizesOffHeapWithoutOversubscribing() {
-        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(new SparkSizingRequest(
-                32, 8, ExecutorPlacement.DEDICATED_NODE_POOL, WorkloadType.BATCH_TRANSFORM)));
+        var request = SparkSizingRequest.builder()
+                .ramGigabytes(32)
+                .executorCores(8)
+                .placement(ExecutorPlacement.DEDICATED_NODE_POOL)
+                .workload(WorkloadType.BATCH_TRANSFORM)
+                .build();
+        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(request));
         assertThat(configuration.containsKey("spark.memory.offHeap.size")).isTrue();
         SparkMemorySplit split = deriver.deriveMemorySplit(32, true);
         assertThat(split.offHeapGigabytes()).isPositive();
@@ -108,16 +132,26 @@ class SparkConfigurationDeriverInvariantTest {
 
     @Test
     void nonGlutenWorkloadReservesExplicitContainerOverhead() {
-        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(new SparkSizingRequest(
-                8, 4, ExecutorPlacement.DEDICATED_NODE_POOL, WorkloadType.MIXED)));
+        var request = SparkSizingRequest.builder()
+                .ramGigabytes(8)
+                .executorCores(4)
+                .placement(ExecutorPlacement.DEDICATED_NODE_POOL)
+                .workload(WorkloadType.MIXED)
+                .build();
+        SparkConfiguration configuration = SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(request));
         assertThat(configuration.require("spark.executor.memory")).isEqualTo("7g");
         assertThat(configuration.require("spark.executor.memoryOverhead")).isEqualTo("1g");
     }
 
     @Test
     void rejectsNonPositiveCoreCountAndRamBelowMinimumSupportedSplit() {
-        assertThatThrownBy(() -> SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(new SparkSizingRequest(
-                16, 0, ExecutorPlacement.SPREAD_ACROSS_NODES, WorkloadType.MIXED))))
+        assertThatThrownBy(() -> SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(
+                SparkSizingRequest.builder()
+                .ramGigabytes(16)
+                .executorCores(0)
+                .placement(ExecutorPlacement.SPREAD_ACROSS_NODES)
+                .workload(WorkloadType.MIXED)
+                .build())))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> deriver.deriveMemorySplit(0, false))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -127,11 +161,21 @@ class SparkConfigurationDeriverInvariantTest {
         assertThatThrownBy(() -> deriver.deriveMemorySplit(1, true))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Spark overhead");
-        assertThatThrownBy(() -> SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(new SparkSizingRequest(
-                1, 4, ExecutorPlacement.DEDICATED_NODE_POOL, WorkloadType.MIXED))))
+        assertThatThrownBy(() -> SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(
+                SparkSizingRequest.builder()
+                .ramGigabytes(1)
+                .executorCores(4)
+                .placement(ExecutorPlacement.DEDICATED_NODE_POOL)
+                .workload(WorkloadType.MIXED)
+                .build())))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(new SparkSizingRequest(
-                16, Integer.MAX_VALUE, ExecutorPlacement.DEDICATED_NODE_POOL, WorkloadType.MIXED))))
+        assertThatThrownBy(() -> SparkPropertyMapper.toSparkConfiguration(deriver.deriveExecutorPlan(
+                SparkSizingRequest.builder()
+                .ramGigabytes(16)
+                .executorCores(Integer.MAX_VALUE)
+                .placement(ExecutorPlacement.DEDICATED_NODE_POOL)
+                .workload(WorkloadType.MIXED)
+                .build())))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("core count");
     }

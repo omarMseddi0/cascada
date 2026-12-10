@@ -119,32 +119,40 @@ public final class CalciteCanonicalObjectFactory implements SqlCanonicalizerPort
         List<String> outputGroupNames = resolveOutputGroupNames(select, groupBy);
         NormalizedAggregates normalized = aggregateNormalizer.normalize(aggregates.calls());
 
-        HashComponents hashComponents = new HashComponents(
-                new ArrayList<>(new TreeSet<>(outputGroupNames)),
-                normalized.normalizedForHash(),
-                timeExtraction.filters(),
-                0);
+        HashComponents hashComponents = HashComponents.builder()
+                .groupBy(new ArrayList<>(new TreeSet<>(outputGroupNames)))
+                .aggregates(normalized.normalizedForHash())
+                .filters(timeExtraction.filters())
+                .step(0)
+                .build();
 
-        QueryMetadata metadata = new QueryMetadata(
-                shape.isTimeSeries(),
-                0L,
-                normalized.originalAggregates(),
-                aggregates.compositeAliases(),
-                shape.userStepSeconds(),
-                shape.preserveRawTimeSeries(),
-                aggregates.specifications(),
-                aggregates.combineFunctions()).withCompositeFormulas(aggregates.formulas());
-
-        if (hotBatchPaths != null) {
-            boolean touchesBatch = touchesHotBatch(select.getFrom());
-            metadata = metadata.withUsesHotBatch(touchesBatch);
-        }
+        QueryMetadata metadata = QueryMetadata.builder()
+                .isTimeSeries(shape.isTimeSeries())
+                .stalenessToleranceMillis(0L)
+                .originalAggregates(normalized.originalAggregates())
+                .compositeAliases(aggregates.compositeAliases())
+                .userStepSeconds(shape.userStepSeconds())
+                .preserveRawTimeSeries(shape.preserveRawTimeSeries())
+                .aggregateSpecs(aggregates.specifications())
+                .measureAggregates(aggregates.combineFunctions())
+                .compositeFormulas(aggregates.formulas())
+                .usesHotBatch(hotBatchPaths == null || touchesHotBatch(select.getFrom()))
+                .build();
 
         PostProcessing postProcessing = new PostProcessing(extractLimit(parsed), orderBy);
 
-        return new CanonicalQueryObject(hashComponents, timeExtraction.timeRange().orElseThrow(), postProcessing,
-                metadata, flattenedSql, CanonicalSqlSignatures.sources(select), projectionSignature, logicSignature,
-                select.getSelectList().stream().map(SqlTrees::outputName).toList(), sql);
+        return CanonicalQueryObject.builder()
+                .hashComponents(hashComponents)
+                .timeRange(timeExtraction.timeRange().orElseThrow())
+                .postProcessing(postProcessing)
+                .metadata(metadata)
+                .physicalSql(flattenedSql)
+                .sourceSignature(CanonicalSqlSignatures.sources(select))
+                .projectionSignature(projectionSignature)
+                .logicSignature(logicSignature)
+                .outputColumns(select.getSelectList().stream().map(SqlTrees::outputName).toList())
+                .originalPhysicalSql(sql)
+                .build();
     }
 
     private List<String> resolveOutputGroupNames(SqlSelect select, List<String> groupBy) {

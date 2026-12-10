@@ -54,7 +54,13 @@ final class SelectAggregateExtractor {
             }
             specifications.add(alias == null ? rendered : rendered + " AS " + alias);
         }
-        return new SelectAggregates(calls, specifications, compositeAliases, combineFunctions, formulas);
+        return SelectAggregates.builder()
+                .calls(calls)
+                .specifications(specifications)
+                .compositeAliases(compositeAliases)
+                .combineFunctions(combineFunctions)
+                .formulas(formulas)
+                .build();
     }
 
     private void collectAggregateCalls(SqlNode expression, List<SqlBasicCall> calls) {

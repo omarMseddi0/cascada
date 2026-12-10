@@ -1,5 +1,7 @@
 package com.cascada.sparkconfig.domain.models;
 
+import lombok.Builder;
+
 /**
  * How one executor's RAM budget is divided between JVM heap, Gluten/Velox off-heap, and overhead.
  *
@@ -8,6 +10,7 @@ package com.cascada.sparkconfig.domain.models;
  * matrix. When the workload does not use Gluten off-heap (the {@code MIXED} reference), the budget is
  * split between heap and explicit Spark overhead; the reference keeps the overhead within the RAM knob.
  */
+@Builder
 public record SparkMemorySplit(int heapGigabytes, int offHeapGigabytes, int overheadGigabytes) {
 
     public SparkMemorySplit {

@@ -277,8 +277,11 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
         writes.keySet().forEach(warmingQueue::vote);
         int discarded = Math.toIntExact(writes.values().stream().flatMap(Set::stream)
                 .filter(buckets::contains).count());
-        return new WarmingReport(report.patternsWarmed(), report.bucketsWarmed() - discarded,
-                report.bucketsSkipped() + discarded);
+        return WarmingReport.builder()
+                .patternsWarmed(report.patternsWarmed())
+                .bucketsWarmed(report.bucketsWarmed() - discarded)
+                .bucketsSkipped(report.bucketsSkipped() + discarded)
+                .build();
     }
 
     private static Set<Long> writtenBuckets(Map<QueryHash, Set<Long>> writes) {
@@ -362,7 +365,11 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
                 // A failed pattern can have written earlier buckets before failing.
                 bucketsWarmed = writes.values().stream().mapToInt(Set::size).sum();
             }
-            return new WarmingReport(patternsWarmed, bucketsWarmed, bucketsSkipped);
+            return WarmingReport.builder()
+                    .patternsWarmed(patternsWarmed)
+                    .bucketsWarmed(bucketsWarmed)
+                    .bucketsSkipped(bucketsSkipped)
+                    .build();
         } catch (RuntimeException setupFailure) {
             // Failures while constructing the work set happen after consumeAll drained Layer 1.
             layer1.forEach(warmingQueue::vote);

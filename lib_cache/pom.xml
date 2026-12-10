@@ -20,6 +20,10 @@
     </description>
 
     <dependencies>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+        </dependency>
         <!-- Agrona requires the module opens configured in the parent POM. -->
         <dependency>
             <groupId>org.agrona</groupId>

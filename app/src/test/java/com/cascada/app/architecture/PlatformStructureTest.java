@@ -1,5 +1,6 @@
 package com.cascada.app.architecture;
 
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -20,7 +21,17 @@ class PlatformStructureTest {
         assertThat(PLATFORM.stream()
                 .filter(type -> !type.getPackageName().startsWith("com.cascada.app.adapter.in.grpc.protocol"))
                 .filter(type -> type.getName().contains("$") && !type.getName().matches(".*\\$\\d+"))
+                .filter(type -> !isRecordBuilder(type))
                 .map(type -> type.getName())).isEmpty();
+    }
+
+    private static boolean isRecordBuilder(JavaClass type) {
+        return type.getEnclosingClass()
+                .filter(JavaClass::isRecord)
+                .filter(record -> type.getSimpleName().equals(record.getSimpleName() + "Builder"))
+                .flatMap(record -> record.tryGetMethod("builder"))
+                .filter(factory -> factory.getRawReturnType().equals(type))
+                .isPresent();
     }
 
     @Test

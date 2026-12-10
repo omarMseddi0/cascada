@@ -59,24 +59,44 @@ public final class ClusterSettingsService implements PrepareClusterSettingsUseCa
             throw new IllegalArgumentException("CASCADA_DRIVER_MEMORY must use whole GiB, e.g. 2g");
         }
         long driverMemoryGigabytes = Long.parseLong(driverMemory.substring(0, driverMemory.length() - 1));
-        var identity = new ClusterIdentity(releaseName, copySuffix, namespace,
-                settingOrDefault(settings, "CASCADA_CONTAINER_IMAGE", SparkReference.CONTAINER_IMAGE),
-                settingOrDefault(settings, "CASCADA_IMAGE_PULL_SECRET", "regsec"),
-                settingOrDefault(settings, "CASCADA_PLACEMENT_LABEL", "cascada.io/placement"),
-                settingOrDefault(settings, "CASCADA_PLACEMENT_VALUE", "spread"));
-        var capacity = new ClusterCapacity(memory, executorHeap, executorCoreCount,
-                SparkReference.executorLimitCores(executorCoreCount),
-                Math.min(Integer.MAX_VALUE, 2L * executorCoreCount * maximumExecutors),
-                minimumExecutors, maximumExecutors, initialExecutors, replicas, gluten, driverMemoryGigabytes,
-                settingOrDefault(settings, "CASCADA_DRIVER_MAX_RESULT_SIZE", "6g"));
-        var ports = new ClusterPorts(driverPort, blockManagerPort, httpPort, grpcPort);
-        var storage = new ClusterStorage(settingOrDefault(settings, "CASCADA_TIME_COLUMN", "ts"),
-                settingOrDefault(settings, "CASCADA_MAIN_TABLE_NAME", "main"),
-                settingOrDefault(settings, "CASCADA_MAIN_TABLE_PATH", "/DATA_ROOT/main"),
-                settingOrDefault(settings, "REDIS_URL", "redis://valkey:6379"),
-                settingOrDefault(settings, "CASCADA_HDFS_DEFAULT_FS", "hdfs://namenode:9000"),
-                settingOrDefault(settings, "CASCADA_DATA_HOST_PATH", "/mnt/data-prod"),
-                settingOrDefault(settings, "CASCADA_DATA_MOUNT_PATH", "/DATA_ROOT"));
+        var identity = ClusterIdentity.builder()
+                .releaseName(releaseName)
+                .copySuffix(copySuffix)
+                .namespace(namespace)
+                .containerImage(settingOrDefault(settings, "CASCADA_CONTAINER_IMAGE", SparkReference.CONTAINER_IMAGE))
+                .imagePullSecret(settingOrDefault(settings, "CASCADA_IMAGE_PULL_SECRET", "regsec"))
+                .placementLabel(settingOrDefault(settings, "CASCADA_PLACEMENT_LABEL", "cascada.io/placement"))
+                .placementValue(settingOrDefault(settings, "CASCADA_PLACEMENT_VALUE", "spread"))
+                .build();
+        var capacity = ClusterCapacity.builder()
+                .executorMemory(memory)
+                .executorHeapGigabytes(executorHeap)
+                .executorCores(executorCoreCount)
+                .executorCoreLimit(SparkReference.executorLimitCores(executorCoreCount))
+                .shufflePartitions(Math.min(Integer.MAX_VALUE, 2L * executorCoreCount * maximumExecutors))
+                .minimumExecutors(minimumExecutors)
+                .maximumExecutors(maximumExecutors)
+                .initialExecutors(initialExecutors)
+                .driverReplicas(replicas)
+                .glutenEnabled(gluten)
+                .driverMemoryGigabytes(driverMemoryGigabytes)
+                .driverMaxResultSize(settingOrDefault(settings, "CASCADA_DRIVER_MAX_RESULT_SIZE", "6g"))
+                .build();
+        var ports = ClusterPorts.builder()
+                .driver(driverPort)
+                .blockManager(blockManagerPort)
+                .http(httpPort)
+                .grpc(grpcPort)
+                .build();
+        var storage = ClusterStorage.builder()
+                .timeColumn(settingOrDefault(settings, "CASCADA_TIME_COLUMN", "ts"))
+                .mainTableName(settingOrDefault(settings, "CASCADA_MAIN_TABLE_NAME", "main"))
+                .mainTablePath(settingOrDefault(settings, "CASCADA_MAIN_TABLE_PATH", "/DATA_ROOT/main"))
+                .valkeyUrl(settingOrDefault(settings, "REDIS_URL", "redis://valkey:6379"))
+                .hdfsDefaultFilesystem(settingOrDefault(settings, "CASCADA_HDFS_DEFAULT_FS", "hdfs://namenode:9000"))
+                .dataHostPath(settingOrDefault(settings, "CASCADA_DATA_HOST_PATH", "/mnt/data-prod"))
+                .dataMountPath(settingOrDefault(settings, "CASCADA_DATA_MOUNT_PATH", "/DATA_ROOT"))
+                .build();
         return new ClusterValues(identity, capacity, ports, storage);
     }
 

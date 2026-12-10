@@ -5,7 +5,9 @@ import com.cascada.app.app.schedulers.models.WarmingSettings;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import lombok.Builder;
 
+@Builder
 public record ApplicationSettings(ServerSettings server, WarmingSettings warming, List<TableSettings> tables,
                                   CacheSafetySettings cacheSafety) {
     public ApplicationSettings {
@@ -22,6 +24,11 @@ public record ApplicationSettings(ServerSettings server, WarmingSettings warming
     }
 
     public static ApplicationSettings defaults() {
-        return new ApplicationSettings(ServerSettings.defaults(), WarmingSettings.defaults(), List.of());
+        return ApplicationSettings.builder()
+                .server(ServerSettings.defaults())
+                .warming(WarmingSettings.defaults())
+                .tables(List.of())
+                .cacheSafety(CacheSafetySettings.defaults())
+                .build();
     }
 }

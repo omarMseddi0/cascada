@@ -41,9 +41,16 @@ final class CacheHttpEndpoints {
 
     void warm(HttpExchange exchange) throws IOException {
         var request = HttpJson.readRequest(exchange);
-        var command = new WarmWindowRequest(HttpJson.requiredTimestamp(request, "start"),
-                HttpJson.requiredTimestamp(request, "end"), request.path("forceOverwrite").asBoolean(false));
+        var command = WarmWindowRequest.builder()
+                .startTimestampSeconds(HttpJson.requiredTimestamp(request, "start"))
+                .endTimestampSeconds(HttpJson.requiredTimestamp(request, "end"))
+                .forceOverwrite(request.path("forceOverwrite").asBoolean(false))
+                .build();
         var report = warm.warmRequestedWindow(command);
-        HttpJson.send(exchange, new WarmWindowResponse(report.patternsWarmed(), report.bucketsWarmed(), report.bucketsSkipped()));
+        HttpJson.send(exchange, WarmWindowResponse.builder()
+                .patternsWarmed(report.patternsWarmed())
+                .bucketsWarmed(report.bucketsWarmed())
+                .bucketsSkipped(report.bucketsSkipped())
+                .build());
     }
 }

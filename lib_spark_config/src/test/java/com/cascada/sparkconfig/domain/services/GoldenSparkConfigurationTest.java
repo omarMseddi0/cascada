@@ -30,8 +30,13 @@ class GoldenSparkConfigurationTest {
         goldenFlattenedConfiguration = SparkJsonGoldenFixture.loadFlattenedConfiguration();
 
         // The reference knobs that produced the golden spark.json: 18 GiB, 18 cores, dedicated pool, mixed.
-        derivedReferenceConfiguration = SparkPropertyMapper.toSparkConfiguration(DERIVER.deriveExecutorPlan(new SparkSizingRequest(
-                18, 18, ExecutorPlacement.DEDICATED_NODE_POOL, WorkloadType.MIXED)));
+        var request = SparkSizingRequest.builder()
+                .ramGigabytes(18)
+                .executorCores(18)
+                .placement(ExecutorPlacement.DEDICATED_NODE_POOL)
+                .workload(WorkloadType.MIXED)
+                .build();
+        derivedReferenceConfiguration = SparkPropertyMapper.toSparkConfiguration(DERIVER.deriveExecutorPlan(request));
     }
 
     @Test

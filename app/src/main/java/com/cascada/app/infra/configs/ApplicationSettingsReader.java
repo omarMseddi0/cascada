@@ -29,28 +29,40 @@ public final class ApplicationSettingsReader {
             validateSection(server, "server");
             validateSection(configuration.path("warming"), "warming");
             validateSection(configuration.path("cacheSafety"), "cacheSafety");
-            ServerSettings ports = new ServerSettings(
-                    port(environment, "CASCADA_HTTP_PORT", integer(server, "httpPort", defaults.server().httpPort())),
-                    port(environment, "CASCADA_GRPC_PORT", integer(server, "grpcPort", defaults.server().grpcPort())),
-                    Duration.parse(server.path("shutdownTimeout").asText("PT30S")));
+            ServerSettings ports = ServerSettings.builder()
+                    .httpPort(port(environment, "CASCADA_HTTP_PORT",
+                            integer(server, "httpPort", defaults.server().httpPort())))
+                    .grpcPort(port(environment, "CASCADA_GRPC_PORT",
+                            integer(server, "grpcPort", defaults.server().grpcPort())))
+                    .shutdownTimeout(Duration.parse(server.path("shutdownTimeout").asText("PT30S")))
+                    .build();
             JsonNode warming = configuration.path("warming");
-            WarmingSettings warm = new WarmingSettings(booleanValue(warming, "enabled", true),
-                    Duration.parse(warming.path("interval").asText("PT5M")),
-                    Duration.parse(warming.path("lookback").asText("P7D")),
-                    integer(warming, "maximumPatterns", defaults.warming().maximumPatterns()),
-                    warming.path("validationSql").textValue(),
-                    Duration.parse(warming.path("popularityRetention")
-                            .asText(WarmingSettings.DEFAULT_POPULARITY_RETENTION.toString())));
+            WarmingSettings warm = WarmingSettings.builder()
+                    .enabled(booleanValue(warming, "enabled", true))
+                    .interval(Duration.parse(warming.path("interval").asText("PT5M")))
+                    .lookback(Duration.parse(warming.path("lookback").asText("P7D")))
+                    .maximumPatterns(integer(warming, "maximumPatterns", defaults.warming().maximumPatterns()))
+                    .validationSql(warming.path("validationSql").textValue())
+                    .popularityRetention(Duration.parse(warming.path("popularityRetention")
+                            .asText(WarmingSettings.DEFAULT_POPULARITY_RETENTION.toString())))
+                    .build();
             JsonNode cacheSafety = configuration.path("cacheSafety");
-            CacheSafetySettings safety = new CacheSafetySettings(
-                    columns(cacheSafety, "highCardinalityColumns"),
-                    columns(cacheSafety, "liquidClusteredFilterColumns"),
-                    optionalLong(cacheSafety, "minimumCacheableTimeRangeSeconds"),
-                    integer(cacheSafety, "maximumCachedRows", CacheSafetySettings.DEFAULT_MAXIMUM_CACHED_ROWS));
+            CacheSafetySettings safety = CacheSafetySettings.builder()
+                    .highCardinalityColumns(columns(cacheSafety, "highCardinalityColumns"))
+                    .liquidClusteredFilterColumns(columns(cacheSafety, "liquidClusteredFilterColumns"))
+                    .minimumCacheableTimeRangeSeconds(optionalLong(cacheSafety, "minimumCacheableTimeRangeSeconds"))
+                    .maximumCachedRows(integer(cacheSafety, "maximumCachedRows",
+                            CacheSafetySettings.DEFAULT_MAXIMUM_CACHED_ROWS))
+                    .build();
             List<TableSettings> tables = configuration.has("tables")
                     ? JSON.convertValue(configuration.get("tables"), JSON.getTypeFactory().constructCollectionType(List.class, TableSettings.class))
                     : List.of();
-            return new ApplicationSettings(ports, warm, tables, safety);
+            return ApplicationSettings.builder()
+                    .server(ports)
+                    .warming(warm)
+                    .tables(tables)
+                    .cacheSafety(safety)
+                    .build();
         } catch (IllegalArgumentException | java.time.DateTimeException failure) {
             throw new ConfigurationException("Invalid application configuration", failure);
         }

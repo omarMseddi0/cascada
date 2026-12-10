@@ -57,7 +57,12 @@ class ApplicationIntegrationTest {
         var settings = new EngineSettings(CacheExecutionConfiguration.defaults(), valkey.uri(), "traffic", "/tmp/traffic", true, 10);
         var application = new ApplicationSettings(new ServerSettings(0, 0, Duration.ofSeconds(2)),
                 new WarmingSettings(true, Duration.ofHours(1), Duration.ofDays(7), 32),
-                List.of(new TableSettings("traffic", "/tmp/traffic", Map.of("ts", "ts", "bytes", "C6"), Set.of("ts"))));
+                List.of(TableSettings.builder()
+                        .logicalName("traffic")
+                        .deltaPath("/tmp/traffic")
+                        .columnMappings(Map.of("ts", "ts", "bytes", "C6"))
+                        .timeColumns(Set.of("ts"))
+                        .build()));
         try (var runtime = new CascadaRuntime(settings, () -> sql -> {
             assertThat(sql).contains("delta.`/tmp/traffic`");
             if (!sql.contains(" JOIN ")) assertThat(sql).contains("C6");
@@ -130,7 +135,12 @@ class ApplicationIntegrationTest {
 
     @Test void rejectsIncompatibleTableClocksBeforeOpeningTheBackend() {
         var application = new ApplicationSettings(ServerSettings.defaults(), WarmingSettings.defaults(),
-                List.of(new TableSettings("traffic", "/tmp/traffic", Map.of("ts", "other_clock"), Set.of("ts"))));
+                List.of(TableSettings.builder()
+                        .logicalName("traffic")
+                        .deltaPath("/tmp/traffic")
+                        .columnMappings(Map.of("ts", "other_clock"))
+                        .timeColumns(Set.of("ts"))
+                        .build()));
         assertThatThrownBy(() -> new CascadaEngineFactory(EngineSettings.localDefaults(), sql -> ResultFrame.empty(), application))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("physical time columns");
     }

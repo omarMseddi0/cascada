@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import lombok.Builder;
 
 /**
  * A registered table's logical→physical mapping, modelling the per-table config the Python
@@ -18,6 +19,7 @@ import java.util.stream.Collectors;
  * @param logicalToPhysicalColumn map of logical column name → physical column name (case-insensitive keys)
  * @param logicalTimeColumns     the logical column names that are the time dimension (e.g. {@code ts})
  */
+@Builder
 public record RegisteredTable(String logicalTableName, String deltaPath,
                               Map<String, String> logicalToPhysicalColumn, Set<String> logicalTimeColumns) {
 
@@ -59,7 +61,11 @@ public record RegisteredTable(String logicalTableName, String deltaPath,
     /** Convenience builder for a table whose physical names are given as a simple logical→physical map. */
     public static RegisteredTable of(String logicalTableName, String deltaPath,
                                      Map<String, String> logicalToPhysicalColumn, String... logicalTimeColumns) {
-        return new RegisteredTable(logicalTableName, deltaPath, new HashMap<>(logicalToPhysicalColumn),
-                Set.of(logicalTimeColumns));
+        return RegisteredTable.builder()
+                .logicalTableName(logicalTableName)
+                .deltaPath(deltaPath)
+                .logicalToPhysicalColumn(new HashMap<>(logicalToPhysicalColumn))
+                .logicalTimeColumns(Set.of(logicalTimeColumns))
+                .build();
     }
 }

@@ -232,9 +232,20 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
         if (ttl.toMillis() <= 0) throw new IllegalArgumentException("bucket TTL must be positive");
         byte[] payload = serializer.serialize(frame);
         int expanded = ByteBuffer.wrap(payload).getInt();
-        var manifest = new ExactCubeFragment(generation + "/" + UUID.randomUUID(), population, interval, grain,
-                EnumSet.allOf(CubeMeasure.class), frame.rowCount(), payload.length, expanded, digest(payload),
-                key, averageAlias, sourceCertificate);
+        var manifest = ExactCubeFragment.builder()
+                .generation(generation + "/" + UUID.randomUUID())
+                .population(population)
+                .interval(interval)
+                .grain(grain)
+                .measures(EnumSet.allOf(CubeMeasure.class))
+                .rows(frame.rowCount())
+                .compressedBytes(payload.length)
+                .decodedBytes(expanded)
+                .digest(digest(payload))
+                .bucketKey(key)
+                .averageAlias(averageAlias)
+                .sourceCertificate(sourceCertificate)
+                .build();
         Long stored = commands.eval(PUBLISH, ScriptOutputType.INTEGER, manifestKeys(manifest),
                 bytes(generation), payload, bytes(Long.toString(ttl.toMillis())),
                 bytes(Long.toString(interval.start())), bytes(descriptor(manifest)), bytes(UUID.randomUUID().toString()),

@@ -38,7 +38,11 @@ public final class CacheGrpcService extends CacheServiceGrpc.CacheServiceImplBas
     }
     @Override public void warmCache(WarmCacheRequest request, StreamObserver<WarmCacheResponse> response) {
         respond(response, () -> {
-            var window = new WarmWindowRequest(request.getStart(), request.getEnd(), request.getForceOverwrite());
+            var window = WarmWindowRequest.builder()
+                    .startTimestampSeconds(request.getStart())
+                    .endTimestampSeconds(request.getEnd())
+                    .forceOverwrite(request.getForceOverwrite())
+                    .build();
             var report = warmCacheUseCase.warmRequestedWindow(window);
             return WarmCacheResponse.newBuilder().setPatternsWarmed(report.patternsWarmed())
                     .setBucketsWarmed(report.bucketsWarmed()).setBucketsSkipped(report.bucketsSkipped()).build();

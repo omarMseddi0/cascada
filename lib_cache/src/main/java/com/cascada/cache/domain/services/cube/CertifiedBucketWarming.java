@@ -46,7 +46,12 @@ public final class CertifiedBucketWarming {
         }
         if (!query.path().equals(source.path()) || ExactCubeEligibility.rejection(query, source, clock.instant().getEpochSecond()).isPresent()) return Optional.empty();
         return Optional.of(new BucketCubeBinding(
-                new CubePopulation(source, query.timeColumn(), query.predicate(), query.input()),
+                CubePopulation.builder()
+                        .source(source)
+                        .timeColumn(query.timeColumn())
+                        .predicate(query.predicate())
+                        .input(query.input())
+                        .build(),
                 query.grain(), averages.getFirst().label()));
     }
 

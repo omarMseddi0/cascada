@@ -2,6 +2,7 @@ package com.cascada.cache.domain.models.time;
 
 import java.util.List;
 import java.util.Optional;
+import lombok.Builder;
 
 /**
  * The portion of a query's time range that is NOT yet in cache and therefore must be computed
@@ -11,6 +12,7 @@ import java.util.Optional;
  * <p>Ported from {@code GapPlan} in {@code domain.py}. The gap is the only thing that ever reaches
  * Spark; everything else is served from cached ingredients (ARCHITECTURE §3).
  */
+@Builder
 public record GapPlan(Optional<TimeRange> head, List<Long> body, Optional<TimeRange> tail) {
 
     public GapPlan {

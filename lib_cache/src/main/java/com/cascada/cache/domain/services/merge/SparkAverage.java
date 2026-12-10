@@ -47,12 +47,16 @@ public final class SparkAverage {
         for (String alias : aliases) {
             int typeColumn = merged.columnIndex(AverageIngredients.typeColumn(alias));
             String inputType = inputType(merged, typeColumn);
-            AverageColumn average = new AverageColumn(alias,
-                    merged.columnIndex(AverageIngredients.sumColumn(alias)),
-                    merged.columnIndex(AverageIngredients.countColumn(alias)),
-                    inputType, merged.rowCount() == 0
-                            && merged.columnTypeAt(merged.columnIndex(AverageIngredients.sumColumn(alias))) == ColumnType.DECIMAL
-                            ? ColumnType.DECIMAL : resultType(inputType));
+            int sumColumn = merged.columnIndex(AverageIngredients.sumColumn(alias));
+            AverageColumn average = AverageColumn.builder()
+                    .alias(alias)
+                    .sumColumn(sumColumn)
+                    .countColumn(merged.columnIndex(AverageIngredients.countColumn(alias)))
+                    .inputType(inputType)
+                    .resultType(merged.rowCount() == 0
+                            && merged.columnTypeAt(sumColumn) == ColumnType.DECIMAL
+                            ? ColumnType.DECIMAL : resultType(inputType))
+                    .build();
             averageAtSumColumn.put(average.sumColumn(), average);
             droppedColumns.add(average.countColumn());
             droppedColumns.add(typeColumn);

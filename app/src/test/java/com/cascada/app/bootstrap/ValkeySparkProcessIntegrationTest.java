@@ -1,24 +1,27 @@
 package com.cascada.app.bootstrap;
 
-import com.cascada.cache.adapter.out.tracking.ValkeyQueryPopularityAdapter;
+import com.cascada.app.app.encoding.QueryResponseEncoder;
+import com.cascada.app.app.grpc.CacheGrpcService;
+import com.cascada.app.app.grpc.QueryGrpcService;
+import com.cascada.app.app.http.QueryHttpServer;
+import com.cascada.cache.infra.tracking.ValkeyQueryPopularityAdapter;
 import com.cascada.app.adapter.in.grpc.protocol.*;
-import com.cascada.app.adapter.in.api.*;
-import com.cascada.app.config.*;
-import com.cascada.app.model.config.WarmingSettings;
-import com.cascada.app.model.config.TableSettings;
-import com.cascada.app.model.config.ServerSettings;
-import com.cascada.app.model.config.EngineSettings;
-import com.cascada.app.model.config.ApplicationSettings;
-import com.cascada.cache.application.model.config.CacheExecutionConfiguration;
-import com.cascada.cache.application.service.hashing.QueryHashGenerator;
-import com.cascada.cache.domain.frame.ResultFrame;
-import com.cascada.cache.domain.key.CacheKeyConstants;
-import com.cascada.cache.domain.key.CacheKeyFactory;
-import com.cascada.cache.domain.model.time.GapPlan;
-import com.cascada.spark.adapter.out.spark.SparkDeltaQueryExecutor;
-import com.cascada.sql.adapter.out.calcite.*;
-import com.cascada.sql.domain.*;
-import com.cascada.sql.domain.model.RegisteredTable;
+import com.cascada.app.infra.configs.*;
+import com.cascada.app.app.schedulers.models.WarmingSettings;
+import com.cascada.app.infra.configs.models.TableSettings;
+import com.cascada.app.app.models.ServerSettings;
+import com.cascada.app.infra.configs.models.EngineSettings;
+import com.cascada.app.infra.configs.models.ApplicationSettings;
+import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
+import com.cascada.cache.domain.services.hashing.QueryHashGenerator;
+import com.cascada.cache.domain.models.frame.ResultFrame;
+import com.cascada.cache.domain.models.key.CacheKeyConstants;
+import com.cascada.cache.domain.models.key.CacheKeyFactory;
+import com.cascada.cache.domain.models.time.GapPlan;
+import com.cascada.spark.infra.spark.SparkDeltaQueryExecutor;
+import com.cascada.sql.infra.calcite.*;
+import com.cascada.sql.infra.configs.TableCatalog;
+import com.cascada.sql.infra.configs.models.RegisteredTable;
 import com.fasterxml.jackson.databind.*;
 import io.grpc.*;
 import io.lettuce.core.RedisClient;
@@ -38,6 +41,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+
+import static com.cascada.app.infra.configs.EngineBackendFixture.backendOf;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -242,7 +247,7 @@ class ValkeySparkProcessIntegrationTest {
         same(factory.executeLogicalQueryUseCase().query(sql).frame(),truth(sql));
         var warmed=post("/cache/warm",Map.of("start",BASE+123,"end",END-177));
         assertThat(warmed.get("bucketsWarmed").asInt()).isEqualTo(6);
-        var backend=factory.cacheBackendForShutdown();
+        var backend=backendOf(factory);
         assertThat(backend.sizeReport().bucketCount()).isEqualTo(6);
         assertThat(backend.sizeReport().totalBytes()).isPositive();
         var canonical=new CalciteCanonicalObjectFactory().canonicalize(translator.translateToPhysicalSql(sql));
@@ -574,7 +579,7 @@ class ValkeySparkProcessIntegrationTest {
         String logical = global(BASE, END);
         try (var validating = new CascadaEngineFactory(settings, physical, application)) {
             same(validating.executeLogicalQueryUseCase().query(logical).frame(), truth(logical));
-            var warmer = validating.warmCacheUseCase();
+            var warmer = validating.warmRecentBucketsUseCase();
             assertThat(warmer.warmLookbackWindow(END + 1, warming.lookback()).bucketsWarmed()).isEqualTo(7);
             oracle.sql("""
                     INSERT INTO delta.`%s`

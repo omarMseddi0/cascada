@@ -1,6 +1,6 @@
 package com.cascada.app.bootstrap;
 
-import com.cascada.spark.adapter.out.spark.SparkDeltaQueryExecutor;
+import com.cascada.spark.infra.spark.SparkDeltaQueryExecutor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Path;
 import java.security.SecureRandom;

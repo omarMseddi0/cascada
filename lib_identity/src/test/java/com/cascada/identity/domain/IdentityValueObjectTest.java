@@ -1,6 +1,6 @@
 package com.cascada.identity.domain;
 
-import com.cascada.identity.domain.model.QueryHash;
+import com.cascada.identity.domain.models.QueryHash;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 

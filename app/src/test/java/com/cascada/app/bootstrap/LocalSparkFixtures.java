@@ -1,7 +1,7 @@
 package com.cascada.app.bootstrap;
 
-import com.cascada.app.adapter.out.configuration.SparkConfigurationFileReader;
-import com.cascada.spark.application.configuration.SparkSessionConfigBuilder;
+import com.cascada.app.infra.configs.SparkConfigurationFileReader;
+import com.cascada.spark.infra.configs.SparkSessionConfigBuilder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.security.MessageDigest;
 import java.util.ArrayList;

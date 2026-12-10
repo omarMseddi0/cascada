@@ -32,11 +32,4 @@ class SparkConfigDomainPurityTest {
                         "com.cascada.sparkconfig.domain..", "java..")
                 .check(domainClasses);
     }
-    @Test
-    void applicationIsFrameworkFree() {
-        noClasses().that().resideInAPackage("com.cascada.sparkconfig.application..")
-                .should().dependOnClassesThat().resideOutsideOfPackages(
-                        "com.cascada.sparkconfig.application..", "com.cascada.sparkconfig.domain..", "java..")
-                .check(domainClasses);
-    }
 }

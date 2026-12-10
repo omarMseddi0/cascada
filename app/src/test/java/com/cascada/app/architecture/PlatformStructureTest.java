@@ -12,6 +12,7 @@ class PlatformStructureTest {
     private static final JavaClasses PLATFORM = new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
             .withImportOption(location -> !location.asURI().toString().contains("/test-classes/"))
+            .withImportOption(location -> !location.asURI().toString().contains("/com/cascada/cache/fixture/"))
             .importPackages("com.cascada");
 
     @Test
@@ -23,30 +24,26 @@ class PlatformStructureTest {
     }
 
     @Test
-    void domainDoesNotContainApplicationPoliciesOrAlgorithms() {
-        assertThat(PLATFORM.stream().filter(type -> type.getPackageName().contains(".domain"))
-                .filter(type -> type.getSimpleName().matches(
-                        ".*(Service|Rule|Registry|Planner|Calculator|Pyramid|Aggregator|Merger|Resampler|Deriver|Assembler|Generator|Evaluator|Verifier|Writer|Queue)"))
+    void domainsDependOnTheirOwnCoreAndPublishedContracts() {
+        noClasses().that().resideInAPackage("com.cascada.*.domain..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "com.cascada.*.infra..", "com.cascada.app.app..",
+                        "com.cascada.app.adapter.in.grpc.protocol..", "com.cascada.app.bootstrap..")
+                .check(PLATFORM);
+    }
+
+    @Test
+    void productionTypesUseTheCapabilityLayers() {
+        assertThat(PLATFORM.stream()
+                .filter(type -> !type.getPackageName().startsWith("com.cascada.app.adapter.in.grpc.protocol"))
+                .filter(type -> !type.getPackageName().matches(
+                        "com\\.cascada\\.[^.]+\\.(domain|infra|app|bootstrap)(\\..+)?"))
                 .map(type -> type.getName())).isEmpty();
     }
 
     @Test
-    void domainsDoNotDependOnAnyApplicationOrAdapter() {
-        noClasses().that().resideInAPackage("..domain..")
-                .should().dependOnClassesThat().resideInAnyPackage("..application..", "..adapter..")
-                .check(PLATFORM);
-    }
-
-    @Test
-    void applicationDoesNotDependOnAnyAdapter() {
-        noClasses().that().resideInAPackage("..application..")
-                .should().dependOnClassesThat().resideInAPackage("..adapter..")
-                .check(PLATFORM);
-    }
-
-    @Test
     void coreDoesNotDependOnAdapterTechnologies() {
-        noClasses().that().resideInAnyPackage("..domain..", "..application..")
+        noClasses().that().resideInAPackage("com.cascada.*.domain..")
                 .should().dependOnClassesThat().resideInAnyPackage(
                         "com.fasterxml.jackson..", "io.grpc..", "io.lettuce..", "io.fabric8..",
                         "org.apache.arrow..", "org.apache.calcite..", "org.apache.hadoop..",
@@ -58,7 +55,7 @@ class PlatformStructureTest {
     @Test
     void fabricUsesItsOwnPortsForExternalConfigurationLogic() {
         noClasses().that().resideInAPackage("com.cascada.fabric..")
-                .should().dependOnClassesThat().resideInAPackage("com.cascada.sparkconfig.application.service..")
+                .should().dependOnClassesThat().resideInAPackage("com.cascada.sparkconfig.domain.services..")
                 .check(PLATFORM);
     }
 }

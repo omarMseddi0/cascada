@@ -13,7 +13,7 @@
     <description>
         The lakehouse query engine that gets faster the more you use it.
         Parent aggregator and dependency-management BOM for every Cascada module.
-        Domain and application layers are framework-free Java 21; frameworks live only in adapters.
+        The domain is framework-free Java 21. Protocol and integration libraries live at the edges.
     </description>
 
     <modules>

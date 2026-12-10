@@ -1,25 +1,27 @@
 package com.cascada.app.bootstrap;
 
-import com.cascada.cache.adapter.out.cache.ValkeyCacheBackendAdapter;
-import com.cascada.cache.application.port.out.ExactCubeStorePort;
-import com.cascada.cache.application.service.ExecuteLogicalQueryService;
-import com.cascada.cache.application.service.cube.ExactCubeExecution;
-import com.cascada.cache.application.service.cube.BucketSourceResolver;
-import com.cascada.cache.application.model.query.BucketSourceBinding;
-import com.cascada.cache.domain.model.cube.CubeInterval;
-import com.cascada.cache.domain.model.cube.CubeMeasure;
-import com.cascada.cache.domain.model.cube.CubePopulation;
-import com.cascada.sql.adapter.out.calcite.ExactCubeSqlAdapter;
+import com.cascada.cache.domain.models.cube.CubeColumnType;
+import com.cascada.cache.infra.cache.ValkeyCacheBackendAdapter;
+import com.cascada.cache.domain.ports.out.ExactCubeStorePort;
+import com.cascada.cache.domain.services.CachedQueryOperations;
+import com.cascada.cache.domain.services.ExecuteLogicalQueryService;
+import com.cascada.cache.domain.services.cube.ExactCubeExecution;
+import com.cascada.cache.domain.services.cube.BucketSourceResolver;
+import com.cascada.cache.domain.models.query.BucketSourceBinding;
+import com.cascada.cache.domain.models.cube.CubeInterval;
+import com.cascada.cache.domain.models.cube.CubeMeasure;
+import com.cascada.cache.domain.models.cube.CubePopulation;
+import com.cascada.sql.infra.calcite.ExactCubeSqlAdapter;
 import java.time.Clock;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
-import com.cascada.app.config.CascadaEngineFactory;
-import com.cascada.app.adapter.out.execution.LazyQueryExecutor;
-import com.cascada.app.adapter.in.api.QueryHttpServer;
-import com.cascada.app.adapter.in.api.QueryResponseEncoder;
-import com.cascada.app.model.config.ServerSettings;
+import com.cascada.app.infra.configs.CascadaEngineFactory;
+import com.cascada.app.infra.execution.LazyQueryExecutor;
+import com.cascada.app.app.http.QueryHttpServer;
+import com.cascada.app.app.encoding.QueryResponseEncoder;
+import com.cascada.app.app.models.ServerSettings;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lettuce.core.RedisClient;
 import java.io.ByteArrayOutputStream;
@@ -29,22 +31,22 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Arrays;
-import com.cascada.app.model.config.ApplicationSettings;
-import com.cascada.app.model.config.EngineSettings;
-import com.cascada.cache.domain.model.cube.ExactCubeFragment;
-import com.cascada.sql.adapter.out.calcite.CalciteCanonicalObjectFactory;
-import com.cascada.sql.adapter.out.calcite.LogicalToPhysicalSqlTranslator;
-import com.cascada.sql.domain.TableCatalog;
-import com.cascada.sql.domain.model.RegisteredTable;
+import com.cascada.app.infra.configs.models.ApplicationSettings;
+import com.cascada.app.infra.configs.models.EngineSettings;
+import com.cascada.cache.domain.models.cube.ExactCubeFragment;
+import com.cascada.sql.infra.calcite.CalciteCanonicalObjectFactory;
+import com.cascada.sql.infra.calcite.LogicalToPhysicalSqlTranslator;
+import com.cascada.sql.infra.configs.TableCatalog;
+import com.cascada.sql.infra.configs.models.RegisteredTable;
 import java.util.Set;
-import com.cascada.cache.application.model.config.CacheExecutionConfiguration;
-import com.cascada.cache.application.model.query.QueryResult;
-import com.cascada.cache.application.port.out.LatestQueryExecutorPort;
-import com.cascada.cache.domain.frame.ResultFrame;
-import com.cascada.cache.domain.frame.ColumnType;
-import com.cascada.cache.domain.model.cube.ExactCubeSource;
+import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
+import com.cascada.cache.domain.models.query.QueryResult;
+import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
+import com.cascada.cache.domain.models.frame.ResultFrame;
+import com.cascada.cache.domain.models.frame.ColumnType;
+import com.cascada.cache.domain.models.cube.ExactCubeSource;
 import com.cascada.cache.fixture.ValkeyTestDatabase;
-import com.cascada.spark.adapter.out.spark.SparkDeltaQueryExecutor;
+import com.cascada.spark.infra.spark.SparkDeltaQueryExecutor;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -72,6 +74,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+
+import static com.cascada.app.infra.configs.EngineBackendFixture.backendOf;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -411,16 +415,16 @@ class ExactCubeDifferentialIntegrationTest {
         try (var factory = factory(SCOPE, true)) {
             warm(factory, aggregate("AVG", "region, device", 0, 1, ""), 0, 1);
             var canonical = canonicalize(sql);
-            var hash = new com.cascada.cache.application.service.hashing.QueryHashGenerator()
+            var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator()
                     .generateQueryHash(canonical, 300);
-            var warmer = (com.cascada.cache.application.service.WarmingOrchestrator) factory.warmCacheUseCase();
+            var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) factory.warmCacheUseCase();
             assertThat(warmer.warmSinglePattern(hash, canonical, 0, HIGH * DAY - 1, false).bucketsWarmed()).isZero();
 
-            var backend = factory.cacheBackendForShutdown();
+            var backend = backendOf(factory);
             var fake = ResultFrame.builder().column("region", ColumnType.STRING).column("amount", ColumnType.LONG)
                     .row("partial-only", 7L).build();
             for (long day = 0; day < HIGH; day++) {
-                backend.store(com.cascada.cache.domain.key.CacheKeyFactory.buildBucketKey(hash, day * DAY, DAY),
+                backend.store(com.cascada.cache.domain.models.key.CacheKeyFactory.buildBucketKey(hash, day * DAY, DAY),
                         fake, ApplicationSettings.defaults().warming().lookback());
             }
 
@@ -506,12 +510,12 @@ class ExactCubeDifferentialIntegrationTest {
         try (var factory = factory(SCOPE, true)) {
             // Verify the ordinary warmer writes the fifteen most recent days for the same query hash.
             var canonical = canonicalize(query);
-            var hash = new com.cascada.cache.application.service.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
-            var warmer = factory.warmCacheUseCase();
-            warmer.recordQuery(hash, canonical);
+            var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
+            var warmer = factory.warmRecentBucketsUseCase();
+            factory.recordQueryDemandUseCase().recordQuery(hash, canonical);
             assertThat(warmer.warmLookbackWindow(30 * DAY, Duration.ofDays(15)).bucketsWarmed()).isEqualTo(15);
             var sameQueryKeys = certifiedKeys(hash, 15, 30, DAY, SCOPE);
-            factory.cacheBackendForShutdown().visitKeys(sameQueryKeys, (index, bucket) ->
+            backendOf(factory).visitKeys(sameQueryKeys, (index, bucket) ->
                     assertThat(bucket).hasValueSatisfying(frame -> assertThat(frame.rowCount()).isEqualTo(310)));
 
             var expectedKeys = new ArrayList<>(sameQueryKeys);
@@ -567,7 +571,7 @@ class ExactCubeDifferentialIntegrationTest {
              var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             var keys = warm(factory, aggregate("AVG", "region, device", 0, HIGH, ""), 0, HIGH);
             String changedKey = keys.getFirst();
-            var backend = (ValkeyCacheBackendAdapter) factory.cacheBackendForShutdown();
+            var backend = (ValkeyCacheBackendAdapter) backendOf(factory);
             var delegate = backend.exactCubeStore();
             var allPlanned = new CompletableFuture<Void>();
             var releaseReads = new CompletableFuture<Void>();
@@ -604,7 +608,7 @@ class ExactCubeDifferentialIntegrationTest {
                     CacheExecutionConfiguration.defaults().mergeWorkerCount(), workers);
             var entry = new ExecuteLogicalQueryService(
                     new LogicalToPhysicalSqlTranslator(300, catalog), new CalciteCanonicalObjectFactory(),
-                    factory.executeCachedQueryUseCase(), tracked, exact);
+                    (CachedQueryOperations) factory.executeCachedQueryUseCase(), tracked, exact, null);
             tracked.calls.clear();
             var requests = new ArrayList<CompletableFuture<QueryResult>>();
             for (String sql : queries) {
@@ -661,13 +665,13 @@ class ExactCubeDifferentialIntegrationTest {
             String producer = aggregate("AVG", "region, device", 0, 1, "");
             try (var factory = factory(SCOPE, true)) {
                 var canonical = canonicalize(producer);
-                var hash = new com.cascada.cache.application.service.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
-                var warmer = (com.cascada.cache.application.service.WarmingOrchestrator) factory.warmCacheUseCase();
+                var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
+                var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) factory.warmCacheUseCase();
                 var report = warmer.warmSinglePattern(hash, canonical, 0, DAY - 1, false);
                 assertThat(report.bucketsWarmed()).isZero();
                 assertThat(report.bucketsSkipped()).isEqualTo(1);
                 String key = certifiedKeys(hash, 0, 1, DAY, SCOPE).getFirst();
-                assertThat(factory.cacheBackendForShutdown().existsForKeys(List.of(key))).containsExactly(false);
+                assertThat(backendOf(factory).existsForKeys(List.of(key))).containsExactly(false);
                 var expected = oracle.execute(physical(query));
                 assertThat(expected.rowCount()).isEqualTo(2);
                 assertThat(expected.hasLossyStrings()).isTrue();
@@ -706,7 +710,7 @@ class ExactCubeDifferentialIntegrationTest {
             String key = warm(factory, producer, 0, 1).getFirst();
             var entry = factory.executeLogicalQueryUseCase();
             check(consumer, false, entry.query(consumer), "exact-cube");
-            var backend = factory.cacheBackendForShutdown();
+            var backend = backendOf(factory);
             backend.store(key, ResultFrame.builder().column("corrupted", ColumnType.LONG).row(1L).build(), Duration.ofHours(1));
             tracked.calls.clear();
             var result = entry.query(consumer);
@@ -742,14 +746,14 @@ class ExactCubeDifferentialIntegrationTest {
         try (var factory = factory(SCOPE, true)) {
             var keys = warm(factory, producer, 0, 1);
             var entry = factory.executeLogicalQueryUseCase();
-            var cancellation = new com.cascada.cache.application.execution.QueryCancellation();
+            var cancellation = new com.cascada.cache.domain.models.cancellation.QueryCancellation();
             tracked.afterSourceObservation.set(cancellation::cancel);
-            try (var scope = new com.cascada.cache.application.execution.QueryExecutionScope(cancellation)) {
+            try (var scope = new com.cascada.cache.domain.models.cancellation.QueryExecutionScope(cancellation)) {
                 org.assertj.core.api.Assertions.assertThatThrownBy(() -> entry.query(consumer))
                         .isInstanceOf(java.util.concurrent.CancellationException.class);
             }
             check(consumer, false, entry.query(consumer), "exact-cube");
-            assertThat(factory.cacheBackendForShutdown().existsForKeys(keys)).containsExactly(true);
+            assertThat(backendOf(factory).existsForKeys(keys)).containsExactly(true);
         }
     }
 
@@ -806,17 +810,17 @@ class ExactCubeDifferentialIntegrationTest {
         try (var factory = new CascadaEngineFactory(settings, new LazyQueryExecutor(() -> tracked),
                 ApplicationSettings.defaults(), true, SCOPE)) {
             var canonical = canonicalize(producer);
-            var hash = new com.cascada.cache.application.service.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
+            var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
 
-            var warmer = factory.warmCacheUseCase();
-            warmer.recordQuery(hash, canonical);
+            var warmer = factory.warmRecentBucketsUseCase();
+            factory.recordQueryDemandUseCase().recordQuery(hash, canonical);
             long checksBefore = tracked.sourceChecks.sum();
             tracked.beforeExecute.set(() -> appendLiveHourRows(hour + 180));
             assertThat(warmer.warmLookbackWindow(hour + 180, Duration.ofHours(1)).bucketsWarmed()).isEqualTo(1);
             assertThat(tracked.sourceChecks.sum()).isEqualTo(checksBefore + 1);
             var key = certifiedKeys(hash, 0, 1, hour, SCOPE).getFirst();
             var liveKey = certifiedKeys(hash, 1, 2, hour, SCOPE).getFirst();
-            assertThat(factory.cacheBackendForShutdown().existsForKeys(List.of(key, liveKey))).containsExactly(true, false);
+            assertThat(backendOf(factory).existsForKeys(List.of(key, liveKey))).containsExactly(true, false);
 
             var entry = factory.executeLogicalQueryUseCase();
             for (long commitSeconds : List.of(hour + 360, hour + 540)) {
@@ -829,7 +833,7 @@ class ExactCubeDifferentialIntegrationTest {
                 assertThat(tracked.calls).isEmpty();
             }
 
-            warmer.recordQuery(hash, canonical);
+            factory.recordQueryDemandUseCase().recordQuery(hash, canonical);
             tracked.calls.clear();
             var repeat = warmer.warmLookbackWindow(hour + 540, Duration.ofHours(1));
             assertThat(repeat.bucketsWarmed()).isEqualTo(1);
@@ -916,14 +920,14 @@ class ExactCubeDifferentialIntegrationTest {
                 "region, channel", "region, channel, publisher", "region, device, channel, publisher");
         var defaults = ApplicationSettings.defaults();
         var settings = new ApplicationSettings(defaults.server(), defaults.warming(), defaults.tables(),
-                new com.cascada.app.model.config.CacheSafetySettings(Set.of(), Set.of(), null, factRows));
+                new com.cascada.app.infra.configs.models.CacheSafetySettings(Set.of(), Set.of(), null, factRows));
         var json = new ObjectMapper();
         var client = HttpClient.newHttpClient();
         int repetitions = Integer.getInteger("cascada.exact.benchmark.samples", 5);
         try (var factory = factory(SCOPE, true, settings)) {
             var raw = factory.executeLogicalQueryUseCase();
             var receipts = new CopyOnWriteArrayList<QueryResult>();
-            var entry = (com.cascada.cache.application.port.in.ExecuteLogicalQueryUseCase) sql -> {
+            var entry = (com.cascada.cache.domain.ports.in.ExecuteLogicalQueryUseCase) sql -> {
                 var result = raw.query(sql);
                 receipts.add(result);
                 return result;
@@ -1062,9 +1066,9 @@ class ExactCubeDifferentialIntegrationTest {
             String query = aggregate("AVG", "region", 0, 1, "");
             try (var old = factory(SCOPE, false); var enabled = factory(SCOPE, true)) {
                 var canonical = canonicalize(query);
-                var hash = new com.cascada.cache.application.service.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
-                String oldKey = com.cascada.cache.domain.key.CacheKeyFactory.buildBucketKey(hash, 0, DAY);
-                old.cacheBackendForShutdown().store(oldKey,
+                var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
+                String oldKey = com.cascada.cache.domain.models.key.CacheKeyFactory.buildBucketKey(hash, 0, DAY);
+                backendOf(old).store(oldKey,
                         ResultFrame.builder().column("region", ColumnType.STRING).row("old").build(), Duration.ofHours(1));
                 var result = enabled.executeLogicalQueryUseCase().query(query);
                 check(query, false, result, "latest-spark");
@@ -1180,26 +1184,26 @@ class ExactCubeDifferentialIntegrationTest {
         return new LogicalToPhysicalSqlTranslator(300, catalog).translateToPhysicalSql(sql);
     }
 
-    private com.cascada.cache.domain.model.query.CanonicalQueryObject canonicalize(String sql) {
+    private com.cascada.cache.domain.models.query.CanonicalQueryObject canonicalize(String sql) {
         return new CalciteCanonicalObjectFactory().canonicalize(translated(sql));
     }
 
     private List<String> warm(CascadaEngineFactory factory, String sql, long low, long high) {
         var canonical = canonicalize(sql);
-        var hash = new com.cascada.cache.application.service.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
-        var warmer = (com.cascada.cache.application.service.WarmingOrchestrator) factory.warmCacheUseCase();
+        var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
+        var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) factory.warmCacheUseCase();
         assertThat(warmer.warmSinglePattern(hash, canonical, low * DAY, high * DAY - 1, false).bucketsWarmed())
                 .isEqualTo((int) (high - low));
         return certifiedKeys(hash, low, high, DAY, SCOPE);
     }
 
-    private List<String> certifiedKeys(com.cascada.identity.domain.model.QueryHash hash, long low, long high,
+    private List<String> certifiedKeys(com.cascada.identity.domain.models.QueryHash hash, long low, long high,
                                        long width, String scope) {
         var source = tracked.spark.currentSource(path, scope).orElseThrow();
         var intervals = java.util.stream.LongStream.range(low, high)
                 .mapToObj(day -> new CubeInterval(day * width, (day + 1) * width)).toList();
         var certificates = tracked.certifyBuckets(source, "ts", intervals);
-        return intervals.stream().map(interval -> com.cascada.cache.domain.key.CacheKeyFactory.buildCertifiedBucketKey(
+        return intervals.stream().map(interval -> com.cascada.cache.domain.models.key.CacheKeyFactory.buildCertifiedBucketKey(
                 hash, interval.start(), width, certificates.get(interval))).toList();
     }
 
@@ -1301,7 +1305,7 @@ class ExactCubeDifferentialIntegrationTest {
         }
 
         @Override public ResultFrame executeWithAggregate(String sql, String relation,
-                                                          ResultFrame frame, List<String> types) {
+                                                          ResultFrame frame, List<CubeColumnType> types) {
             trackExecution(sql);
             return spark.executeWithAggregate(sql, relation, frame, types);
         }

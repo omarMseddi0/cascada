@@ -1,11 +1,11 @@
 package com.cascada.app.bootstrap;
 
-import com.cascada.app.adapter.out.configuration.DeploymentSettingsReader;
-import com.cascada.app.model.config.EngineSettings;
-import com.cascada.spark.adapter.out.environment.SystemEnvironmentAdapter;
-import com.cascada.spark.adapter.out.spark.SparkDeltaQueryExecutor;
-import com.cascada.spark.application.configuration.SparkSessionConfigBuilder;
-import com.cascada.spark.domain.SparkSessionConfig;
+import com.cascada.app.infra.configs.DeploymentSettingsReader;
+import com.cascada.app.infra.configs.models.EngineSettings;
+import com.cascada.spark.infra.environment.SystemEnvironmentAdapter;
+import com.cascada.spark.infra.spark.SparkDeltaQueryExecutor;
+import com.cascada.spark.infra.configs.SparkSessionConfigBuilder;
+import com.cascada.spark.infra.configs.models.SparkSessionConfig;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -20,7 +20,7 @@ public final class CascadaLauncher {
     public static void main(String[] args) throws Exception {
         if (args.length != 0) throw new IllegalArgumentException("Cascada is an API server; configure it through CASCADA_CONFIG_PATH");
         var environment = SystemEnvironmentAdapter.INSTANCE;
-        var deployment = new DeploymentSettingsReader().read(environment::get);
+        var deployment = new DeploymentSettingsReader().read(environment);
         EngineSettings settings = deployment.engine();
         var applicationSettings = deployment.application();
         SparkSessionConfig sparkConfiguration = sparkConfiguration(settings, deployment.sparkProperties());

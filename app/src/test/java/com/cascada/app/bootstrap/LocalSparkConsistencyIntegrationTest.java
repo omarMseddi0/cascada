@@ -1,31 +1,31 @@
 package com.cascada.app.bootstrap;
 
-import com.cascada.cache.adapter.out.cache.ValkeyCacheBackendAdapter;
-import com.cascada.cache.adapter.out.index.InMemoryCoverageIndexAdapter;
-import com.cascada.cache.adapter.out.serialization.PortableFrameSerializer;
-import com.cascada.cache.application.model.config.CacheExecutionConfiguration;
-import com.cascada.cache.application.port.out.QueryExecutorPort;
-import com.cascada.cache.application.service.*;
-import com.cascada.cache.application.service.cube.CubeConsistencyVerifier;
-import com.cascada.cache.application.service.cube.CubeShapeCatalog;
-import com.cascada.cache.application.service.cube.CubeSubsumptionPlanner;
-import com.cascada.cache.application.service.hashing.QueryHashGenerator;
-import com.cascada.cache.application.service.safety.SafetyRuleRegistry;
-import com.cascada.cache.domain.frame.ResultFrame;
-import com.cascada.cache.domain.key.CacheKeyFactory;
-import com.cascada.cache.domain.model.cube.CachedShapeEntry;
-import com.cascada.cache.domain.model.cube.QueryShape;
-import com.cascada.cache.domain.model.query.CanonicalQueryObject;
-import com.cascada.cache.domain.model.safety.CacheConfiguration;
-import com.cascada.cache.domain.model.time.GapPlan;
-import com.cascada.cache.domain.model.time.TimeRange;
+import com.cascada.cache.infra.cache.ValkeyCacheBackendAdapter;
+import com.cascada.cache.infra.index.InMemoryCoverageIndexAdapter;
+import com.cascada.cache.infra.serialization.PortableFrameSerializer;
+import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
+import com.cascada.cache.domain.ports.out.QueryExecutorPort;
+import com.cascada.cache.domain.services.*;
+import com.cascada.cache.domain.services.cube.CubeConsistencyVerifier;
+import com.cascada.cache.domain.services.cube.CubeShapeCatalog;
+import com.cascada.cache.domain.services.cube.CubeSubsumptionPlanner;
+import com.cascada.cache.domain.services.hashing.QueryHashGenerator;
+import com.cascada.cache.domain.services.safety.SafetyRuleRegistry;
+import com.cascada.cache.domain.models.frame.ResultFrame;
+import com.cascada.cache.domain.models.key.CacheKeyFactory;
+import com.cascada.cache.domain.models.cube.CachedShapeEntry;
+import com.cascada.cache.domain.models.cube.QueryShape;
+import com.cascada.cache.domain.models.query.CanonicalQueryObject;
+import com.cascada.cache.domain.models.safety.CacheConfiguration;
+import com.cascada.cache.domain.models.time.GapPlan;
+import com.cascada.cache.domain.models.time.TimeRange;
 import com.cascada.cache.fixture.ValkeyTestDatabase;
-import com.cascada.spark.adapter.out.spark.SparkDeltaQueryExecutor;
-import com.cascada.sql.adapter.out.calcite.CalciteCanonicalObjectFactory;
-import com.cascada.sql.adapter.out.calcite.GapQueryRewriterAdapter;
-import com.cascada.sql.adapter.out.calcite.LogicalToPhysicalSqlTranslator;
-import com.cascada.sql.domain.TableCatalog;
-import com.cascada.sql.domain.model.RegisteredTable;
+import com.cascada.spark.infra.spark.SparkDeltaQueryExecutor;
+import com.cascada.sql.infra.calcite.CalciteCanonicalObjectFactory;
+import com.cascada.sql.infra.calcite.GapQueryRewriterAdapter;
+import com.cascada.sql.infra.calcite.LogicalToPhysicalSqlTranslator;
+import com.cascada.sql.infra.configs.TableCatalog;
+import com.cascada.sql.infra.configs.models.RegisteredTable;
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.stream.Stream;
@@ -433,7 +433,7 @@ class LocalSparkConsistencyIntegrationTest {
                     + " GROUP BY FLOOR(ts/300)*300, region ORDER BY ts, region";
             var stored = canonicalizer.canonicalize(storedSql);
             var m = stored.metadata();
-            var metadata = new com.cascada.cache.domain.model.query.QueryMetadata(true, m.stalenessToleranceMillis(),
+            var metadata = new com.cascada.cache.domain.models.query.QueryMetadata(true, m.stalenessToleranceMillis(),
                     m.originalAggregates(), m.compositeAliases(), Optional.of(step), false, m.aggregateSpecs(), m.measureAggregates());
             var request = new CanonicalQueryObject(stored.hashComponents(), stored.timeRange(), stored.postProcessing(),
                     metadata, storedSql, stored.sourceSignature(), stored.projectionSignature(), stored.logicSignature());
@@ -482,7 +482,7 @@ class LocalSparkConsistencyIntegrationTest {
                 "SELECT region, SUM(amount) FROM traffic WHERE region IN (SELECT region FROM traffic) GROUP BY region")) {
             String translated = translator.translateToPhysicalSql(sql);
             assertThat(translated).contains("delta.`/unused-local-test-path`").doesNotContain("FROM traffic");
-            assertThatCode(() -> com.cascada.sql.adapter.out.calcite.CalciteSql.parseQuery(translated))
+            assertThatCode(() -> com.cascada.sql.infra.calcite.CalciteSql.parseQuery(translated))
                     .doesNotThrowAnyException();
         }
         System.out.println("CONSISTENCY_PASS logical-translation-complex-scopes");
@@ -498,7 +498,7 @@ class LocalSparkConsistencyIntegrationTest {
             var canonical = canonicalizer.canonicalize(observed);
             var hash = hashing.generateQueryHash(canonical, 300);
             var warmer = new WarmingOrchestrator(h.cache, h.tracked, rewriter,
-                    new com.cascada.cache.application.service.warming.WarmingQueue(),
+                    new com.cascada.cache.domain.services.warming.WarmingQueue(),
                     valkey.popularity(), h.coverage, DAY, 10);
             var first = warmer.warmSinglePattern(hash, canonical, BASE + 123, BASE + 3 * DAY + 177, false);
             assertThat(first.bucketsWarmed()).isEqualTo(3);
@@ -727,7 +727,7 @@ class LocalSparkConsistencyIntegrationTest {
                                                String context) {
         // Freshness is explicit in this cache contract. Each Delta transaction is followed by a
         // backend flush so the revision changes and stale catalog entries cannot be served.
-        h.cache.flush(com.cascada.cache.domain.admin.CacheScope.everything());
+        h.cache.flush(com.cascada.cache.domain.models.admin.CacheScope.everything());
         assertDeltaCubeReuse(h, source, rollup, filtered, context);
     }
 

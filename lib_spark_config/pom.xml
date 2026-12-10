@@ -13,8 +13,7 @@
     <artifactId>cascada-lib-spark-config</artifactId>
     <name>Cascada Library - Zero-Config Spark</name>
     <description>
-        The pure function deriveSparkConfigurationFromThreeKnobs(...) that turns RAM, CPU and
-        placement into every Spark/Delta flag, reproducing the golden data_collector/src/spark.json.
+        Derives an executor plan from RAM, CPU and placement and renders Spark and Delta properties.
         Domain is framework-free; Jackson is used only by the golden test to parse the reference file.
     </description>
 

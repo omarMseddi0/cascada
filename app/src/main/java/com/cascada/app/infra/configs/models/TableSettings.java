@@ -2,7 +2,9 @@ package com.cascada.app.infra.configs.models;
 
 import java.util.Map;
 import java.util.Set;
+import lombok.Builder;
 
+@Builder
 public record TableSettings(String logicalName, String deltaPath,
                             Map<String, String> columnMappings, Set<String> timeColumns, String sourceType) {
     public TableSettings(String logicalName, String deltaPath, Map<String, String> columnMappings, Set<String> timeColumns) {

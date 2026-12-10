@@ -229,7 +229,11 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
                 }
             }
             require(label.matches("[A-Za-z_][A-Za-z_0-9]*") && labels.add(label.toLowerCase(Locale.ROOT)));
-            projections.add(new CubeProjection(operation, column, label));
+            projections.add(CubeProjection.builder()
+                    .operation(operation)
+                    .column(column)
+                    .label(label)
+                    .build());
         }
         require(input != null && !input.equals(timeColumn));
         SqlNodeList sort = inner.getOrderList();
@@ -404,7 +408,11 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
             }
             String label = simple(node);
             require(projections.stream().anyMatch(p -> p.label().equals(label)));
-            result.add(new CubeSort(label, descending, nullsFirst == null ? !descending : nullsFirst));
+            result.add(CubeSort.builder()
+                    .label(label)
+                    .descending(descending)
+                    .nullsFirst(nullsFirst == null ? !descending : nullsFirst)
+                    .build());
         }
         return result;
     }

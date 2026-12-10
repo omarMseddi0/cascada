@@ -50,6 +50,9 @@ public final class AggregateNormalizer {
         }
 
         List<String> sortedDeduped = new ArrayList<>(new TreeSet<>(normalized));
-        return new NormalizedAggregates(sortedDeduped, originalAverages);
+        return NormalizedAggregates.builder()
+                .normalizedForHash(sortedDeduped)
+                .originalAggregates(originalAverages)
+                .build();
     }
 }

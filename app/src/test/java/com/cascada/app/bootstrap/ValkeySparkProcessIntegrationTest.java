@@ -144,8 +144,13 @@ class ValkeySparkProcessIntegrationTest {
     private void startApi(boolean clearBuckets) throws Exception {
         var server=new ServerSettings(0,0,Duration.ofSeconds(30));
         var application=new ApplicationSettings(server,new WarmingSettings(true,Duration.ofHours(1),Duration.ofDays(7),128),
-                List.of(new TableSettings("traffic",deltaPath,Map.of("ts","ts","region","C_region","device","C_device",
-                        "amount","C_amount","latency","C_latency"),Set.of("ts"))));
+                List.of(TableSettings.builder()
+                        .logicalName("traffic")
+                        .deltaPath(deltaPath)
+                        .columnMappings(Map.of("ts","ts","region","C_region","device","C_device",
+                                "amount","C_amount","latency","C_latency"))
+                        .timeColumns(Set.of("ts"))
+                        .build()));
         var settings=new EngineSettings(CacheExecutionConfiguration.defaults(),redisUri,"traffic",deltaPath,true,10);
         factory=new CascadaEngineFactory(settings,sql -> {physicalCalls.incrementAndGet();return physical.execute(sql);},application);
         if(clearBuckets) factory.flushCacheUseCase().flushEverything();
@@ -573,8 +578,13 @@ class ValkeySparkProcessIntegrationTest {
         var warming = new WarmingSettings(true, Duration.ofHours(1), Duration.ofDays(7), 128,
                 validationSql, WarmingSettings.DEFAULT_POPULARITY_RETENTION);
         var application = new ApplicationSettings(new ServerSettings(0, 0, Duration.ofSeconds(30)), warming,
-                List.of(new TableSettings("traffic", deltaPath, Map.of("ts", "ts", "region", "C_region",
-                        "device", "C_device", "amount", "C_amount", "latency", "C_latency"), Set.of("ts"))));
+                List.of(TableSettings.builder()
+                        .logicalName("traffic")
+                        .deltaPath(deltaPath)
+                        .columnMappings(Map.of("ts", "ts", "region", "C_region",
+                                "device", "C_device", "amount", "C_amount", "latency", "C_latency"))
+                        .timeColumns(Set.of("ts"))
+                        .build()));
         var settings = new EngineSettings(CacheExecutionConfiguration.defaults(), redisUri, "traffic", deltaPath, true, 10);
         String logical = global(BASE, END);
         try (var validating = new CascadaEngineFactory(settings, physical, application)) {

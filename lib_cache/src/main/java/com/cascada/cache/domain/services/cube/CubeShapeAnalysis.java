@@ -199,7 +199,11 @@ final class CubeShapeAnalysis {
                     || (frame.columnType(count) != ColumnType.DOUBLE && frame.columnType(count) != ColumnType.LONG)) {
                 throw new CubeRollUpUnavailableException("AVG requires DOUBLE SUM and LONG or DOUBLE COUNT ingredients");
             }
-            averages.add(new CubeAverageColumn(aggregate.trim(), sum, count));
+            averages.add(CubeAverageColumn.builder()
+                    .alias(aggregate.trim())
+                    .sumColumn(sum)
+                    .countColumn(count)
+                    .build());
         }
         return averages;
     }

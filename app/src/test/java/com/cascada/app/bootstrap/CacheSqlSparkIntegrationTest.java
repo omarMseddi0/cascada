@@ -40,8 +40,13 @@ class CacheSqlSparkIntegrationTest {
                     "traffic", "/lake/raw", true, 20);
             var application = new ApplicationSettings(ServerSettings.defaults(),
                     new WarmingSettings(true, Duration.ofHours(1), Duration.ofDays(7), 100),
-                    List.of(new TableSettings("traffic", "/lake/raw", Map.of("app", "app", "device", "device",
-                            "ts", "ts", "bytes", "bytes", "x", "x"), Set.of("ts"))));
+                    List.of(TableSettings.builder()
+                            .logicalName("traffic")
+                            .deltaPath("/lake/raw")
+                            .columnMappings(Map.of("app", "app", "device", "device",
+                                    "ts", "ts", "bytes", "bytes", "x", "x"))
+                            .timeColumns(Set.of("ts"))
+                            .build()));
             try (var engine = new CascadaEngineFactory(settings,
                     sql -> spark.execute(sql.replace("delta.`/lake/raw`", "traffic")), application)) {
                 List<String> queries = List.of(
@@ -66,8 +71,12 @@ class CacheSqlSparkIntegrationTest {
             var mappedSettings = new EngineSettings(new CacheExecutionConfiguration(86400, 300, "T1"),
                     valkey.uri(), "mapped", "/lake/mapped", true, 10);
             var mappedApplication = new ApplicationSettings(ServerSettings.defaults(), WarmingSettings.defaults(),
-                    List.of(new TableSettings("mapped", "/lake/mapped",
-                            Map.of("app", "D1", "ts", "T1", "bytes", "M1", "x", "X1"), Set.of("ts"))));
+                    List.of(TableSettings.builder()
+                            .logicalName("mapped")
+                            .deltaPath("/lake/mapped")
+                            .columnMappings(Map.of("app", "D1", "ts", "T1", "bytes", "M1", "x", "X1"))
+                            .timeColumns(Set.of("ts"))
+                            .build()));
             try (var engine = new CascadaEngineFactory(mappedSettings,
                     sql -> spark.execute(sql.replace("delta.`/lake/mapped`", "mapped_traffic")), mappedApplication)) {
                 for (String sql : List.of(

@@ -28,9 +28,18 @@ public record CanonicalQueryObject(HashComponents hashComponents, TimeRange time
                                    PostProcessing postProcessing, QueryMetadata metadata,
                                    String physicalSql, List<String> sourceSignature,
                                    List<String> projectionSignature, List<String> logicSignature, List<String> outputColumns,
-                                   String originalPhysicalSql) {
+                                   String originalPhysicalSql, BucketLayout bucketLayout) {
+
+    public CanonicalQueryObject(HashComponents hashComponents, TimeRange timeRange, PostProcessing postProcessing,
+                                QueryMetadata metadata, String physicalSql, List<String> sourceSignature,
+                                List<String> projectionSignature, List<String> logicSignature, List<String> outputColumns,
+                                String originalPhysicalSql) {
+        this(hashComponents, timeRange, postProcessing, metadata, physicalSql, sourceSignature, projectionSignature,
+                logicSignature, outputColumns, originalPhysicalSql, BucketLayout.ORIGINAL);
+    }
 
     public CanonicalQueryObject {
+        if (bucketLayout == null) bucketLayout = BucketLayout.ORIGINAL;
         outputColumns = List.copyOf(outputColumns);
         sourceSignature = List.copyOf(sourceSignature);
         projectionSignature = List.copyOf(projectionSignature);

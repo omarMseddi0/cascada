@@ -1,5 +1,6 @@
 package com.cascada.spark.infra.spark;
 
+import com.cascada.cache.domain.exceptions.UnsupportedResultTypeException;
 import com.cascada.spark.infra.models.spark.SparkColumnPlan;
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
 import com.cascada.cache.domain.models.cancellation.QueryExecutionScope;
@@ -166,7 +167,7 @@ final class SparkResultFrameMapper {
             // Preserve Spark's external date/time representation (java.sql or java.time) exactly.
             return new SparkColumnPlan(ColumnType.STRING, READ_EXTERNAL_STRING);
         }
-        throw new UnsupportedOperationException("Spark result type '" + dataType.catalogString()
+        throw new UnsupportedResultTypeException("Spark result type '" + dataType.catalogString()
                 + "' cannot be represented by a cache result frame");
     }
 

@@ -61,6 +61,32 @@ class ValkeyExactCubeIndexIntegrationTest {
         }
     }
 
+    @Test void lookupRetiresExpiredMembersOfSharedPostings() {
+        var source = new ExactCubeSource("facts", "table", "schema", "semantics", "policy", Map.of(), true);
+        var population = new CubePopulation(source, "ts", "", "amount");
+        var cache = valkey.cache(new PortableFrameSerializer());
+        var store = cache.exactCubeStore();
+        var interval = new CubeInterval(0, 86400);
+        var grain = List.of("region");
+        var state = ResultFrame.builder().column("value", ColumnType.LONG).row(1L).build();
+        String expired = "QC:V4:B86400:expired:0";
+        String live = "QC:V4:B86400:live:0";
+        for (var key : List.of(expired, live)) {
+            assertThat(store.storeBucket(key, state, Duration.ofMinutes(5), cache.warmingGeneration().orElseThrow(),
+                    population, interval, grain, "mean")).isTrue();
+        }
+        try (var client = RedisClient.create(valkey.uri()); var connection = client.connect()) {
+            var commands = connection.sync();
+            valkey.expireBucket(expired);
+            commands.pexpireat(ValkeyExactCubeStore.PREFIX + "manifest:" + expired, 1L);
+            var shared = commands.keys(ValkeyExactCubeStore.PREFIX + "*:bucket-postings:*");
+            assertThat(shared).hasSize(4);
+            assertThat(store.candidates(population, interval, grain, Set.of(CubeMeasure.SUM, CubeMeasure.COUNT)))
+                    .extracting(ExactCubeFragment::bucketKey).containsExactly(live);
+            for (String key : shared) assertThat(commands.zrange(key, 0, -1)).containsExactly(live);
+        }
+    }
+
     @Test void looksUpDisjointTimeRangesWithNativeValkeyReads() {
         var source = new ExactCubeSource("facts", "table", "schema", "semantics", "policy", Map.of(), true);
         var population = new CubePopulation(source, "ts", "", "amount");

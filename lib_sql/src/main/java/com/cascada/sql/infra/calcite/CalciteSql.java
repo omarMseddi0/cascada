@@ -2,7 +2,9 @@ package com.cascada.sql.infra.calcite;
 
 import com.cascada.sql.infra.exceptions.UnsupportedSqlException;
 import org.apache.calcite.config.Lex;
+import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlDialect;
+import org.apache.calcite.sql.SqlWriter;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.dialect.SparkSqlDialect;
 import org.apache.calcite.sql.parser.SqlParseException;
@@ -36,6 +38,41 @@ public final class CalciteSql {
 
     /** Spark is the physical execution dialect; all generated SQL targets it. */
     public static final SqlDialect SPARK_DIALECT = new SparkSqlDialect(SparkSqlDialect.DEFAULT_CONTEXT.withIdentifierQuoteString("`")) {
+        @Override
+        public void unparseCall(SqlWriter writer, SqlCall call, int leftPrec, int rightPrec) {
+            // Calcite prints a binary expression recursively. Equal-precedence left
+            // operands can be emitted in order without changing the parse tree.
+            if (!ExpressionShuttle.binary(call) || !samePrecedence(call.operand(0), call)
+                    || writer.isAlwaysUseParentheses()) {
+                super.unparseCall(writer, call, leftPrec, rightPrec);
+                return;
+            }
+            var chain = new java.util.ArrayDeque<SqlCall>();
+            SqlNode first = call;
+            while (samePrecedence(first, call)) {
+                var operator = (SqlCall) first;
+                chain.push(operator);
+                first = operator.operand(0);
+            }
+            var list = writer.startList(SqlWriter.FrameTypeEnum.SIMPLE);
+            int precedence = call.getOperator().getLeftPrec();
+            first.unparse(writer, leftPrec, precedence);
+            while (!chain.isEmpty()) {
+                var part = chain.pop();
+                var operator = part.getOperator();
+                writer.setNeedWhitespace(true);
+                writer.sep(operator.getName());
+                writer.setNeedWhitespace(true);
+                part.operand(1).unparse(writer, operator.getRightPrec(), chain.isEmpty() ? rightPrec : precedence);
+            }
+            writer.endList(list);
+        }
+
+        private boolean samePrecedence(SqlNode node, SqlCall parent) {
+            return ExpressionShuttle.binary(node)
+                    && ((SqlCall) node).getOperator().getLeftPrec() == parent.getOperator().getLeftPrec();
+        }
+
         @Override
         protected boolean identifierNeedsQuote(String identifier) {
             return !identifier.matches("[A-Za-z_][A-Za-z0-9_]*")
@@ -92,7 +129,7 @@ public final class CalciteSql {
      * quoted. The original parser failure is reported when the retry does not help.
      */
     private static SqlNode withReservedIdentifierRetry(String text, CalciteParse parse) throws SqlParseException {
-        String normalized = normalizeNullSafeEquality(text);
+        String normalized = normalizeSparkSyntax(text);
         try {
             return parse.parse(normalized);
         } catch (SqlParseException notParseable) {
@@ -108,20 +145,38 @@ public final class CalciteSql {
         }
     }
 
-    /** Spark's null-safe equality has a standard SQL spelling that Calcite also accepts. */
-    private static String normalizeNullSafeEquality(String sql) {
-        if (!sql.contains("<=>")) return sql;
+    private static final java.util.regex.Pattern SPARK_TOKENS = java.util.regex.Pattern.compile(
+            "(?i)<=>|\\b(?:returns|result|year|at)\\b");
+
+    /** Resolve Spark identifier contexts without changing interval units, functions or quoted text. */
+    private static String normalizeSparkSyntax(String sql) {
+        var tokens = SPARK_TOKENS.matcher(sql);
+        if (!tokens.find()) return sql;
         boolean[] code = SqlTextScanner.codePositions(sql);
-        StringBuilder normalized = new StringBuilder(sql.length());
-        for (int i = 0; i < sql.length(); i++) {
-            if (sql.startsWith("<=>", i) && code[i] && code[i + 1] && code[i + 2]) {
-                normalized.append(" IS NOT DISTINCT FROM ");
-                i += 2;
-            } else {
-                normalized.append(sql.charAt(i));
+        StringBuilder result = new StringBuilder(sql.length());
+        do {
+            int start = tokens.start();
+            if (!code[start]) continue;
+            String word = tokens.group();
+            if (word.equals("<=>")) {
+                tokens.appendReplacement(result, " IS NOT DISTINCT FROM ");
+                continue;
             }
-        }
-        return normalized.toString();
+            int next = SqlTextScanner.skipWhitespace(sql, code, tokens.end());
+            if (next < sql.length() && sql.charAt(next) == '(') continue;
+            int previous = start - 1;
+            while (previous >= 0 && Character.isWhitespace(sql.charAt(previous))) previous--;
+            if (previous < 0) continue;
+            char prefix = sql.charAt(previous);
+            int begin = previousWordStart(sql, start);
+            boolean explicitAlias = begin >= 0 && sql.substring(begin, start).trim().equalsIgnoreCase("AS");
+            if (explicitAlias || prefix == '.' || word.equalsIgnoreCase("returns") || word.equalsIgnoreCase("result")
+                    || word.equalsIgnoreCase("year") && prefix == ','
+                    || word.equalsIgnoreCase("at") && prefix == ')' && next < sql.length() && sql.charAt(next) == ',') {
+                tokens.appendReplacement(result, "`" + word + "`");
+            }
+        } while (tokens.find());
+        return tokens.appendTail(result).toString();
     }
 
     /** Calcite's MySQL lexer treats TIMESTAMP (and a bare VALUE) as reserved, including in column refs. */
@@ -188,6 +243,14 @@ public final class CalciteSql {
                 .withIndentation(0)
                 .withLineFolding(org.apache.calcite.sql.SqlWriterConfig.LineFolding.WIDE);
         var writer = new org.apache.calcite.sql.pretty.SqlPrettyWriter(configuration) {
+            // Calcite emits the default BETWEEN modifier as a separator. Spark only
+            // accepts the implicit form. Identifiers and literal text remain untouched.
+            @Override public void sep(String separator) {
+                if (!"ASYMMETRIC".equals(separator)) {
+                    super.sep(separator);
+                }
+            }
+
             @Override public void identifier(String name, boolean quoted) {
                 super.identifier(name, quoted || !name.matches("[A-Za-z_][A-Za-z0-9_]*")
                         || IS_RESERVED_IDENTIFIER.test(name.toUpperCase(java.util.Locale.ROOT)));

@@ -1,13 +1,24 @@
 package com.cascada.cache.domain.services;
 
+import com.cascada.cache.domain.models.admin.CacheScope;
+import com.cascada.cache.domain.models.cancellation.QueryCancellation;
+import com.cascada.cache.domain.models.config.WarmingConfiguration;
+import com.cascada.cache.domain.models.cube.CubeInterval;
+import com.cascada.cache.domain.models.key.CacheKeyFactory;
 import com.cascada.cache.domain.models.query.BucketCubeBinding;
 import com.cascada.cache.domain.models.query.BucketSourceBinding;
+import com.cascada.cache.domain.models.query.CanonicalQueryObject;
+import com.cascada.cache.domain.models.query.PopularQuery;
+import com.cascada.cache.domain.models.safety.CacheConfiguration;
+import com.cascada.cache.domain.models.time.BucketMath;
+import com.cascada.cache.domain.models.time.TimeRange;
 import com.cascada.cache.domain.models.warming.BucketWarmTarget;
 import com.cascada.cache.domain.models.warming.CertifiedWarmBucket;
+import com.cascada.cache.domain.models.warming.PatternWarmingResult;
 import com.cascada.cache.domain.models.warming.ResolvedWarmingQuery;
-import com.cascada.cache.domain.models.config.WarmingConfiguration;
-import com.cascada.cache.domain.models.cancellation.QueryCancellation;
+import com.cascada.cache.domain.models.warming.ValidationCheck;
 import com.cascada.cache.domain.models.warming.WarmWindowRequest;
+import com.cascada.cache.domain.models.warming.WarmingReport;
 import com.cascada.cache.domain.ports.in.RecordQueryDemandUseCase;
 import com.cascada.cache.domain.ports.in.WarmCacheUseCase;
 import com.cascada.cache.domain.ports.in.WarmRecentBucketsUseCase;
@@ -18,25 +29,14 @@ import com.cascada.cache.domain.ports.out.GapQueryRewriterPort;
 import com.cascada.cache.domain.ports.out.QueryExecutorPort;
 import com.cascada.cache.domain.ports.out.QueryPopularityPort;
 import com.cascada.cache.domain.ports.out.SqlCanonicalizerPort;
-import com.cascada.cache.domain.models.warming.PatternWarmingResult;
-import com.cascada.cache.domain.models.warming.WarmingReport;
-import com.cascada.cache.domain.models.warming.ValidationCheck;
-import com.cascada.cache.domain.services.cube.CubeShapeCatalog;
 import com.cascada.cache.domain.services.cube.BucketSourceResolver;
 import com.cascada.cache.domain.services.cube.CertifiedBucketWarming;
+import com.cascada.cache.domain.services.cube.CubeShapeCatalog;
 import com.cascada.cache.domain.services.hashing.QueryHashGenerator;
 import com.cascada.cache.domain.services.safety.SafetyRuleRegistry;
-import com.cascada.cache.domain.models.safety.CacheConfiguration;
-import com.cascada.cache.domain.models.cube.CubeInterval;
 import com.cascada.cache.domain.services.time.TimeBucketCalculator;
 import com.cascada.cache.domain.services.warming.DataChangeDetector;
 import com.cascada.cache.domain.services.warming.WarmingQueue;
-import com.cascada.cache.domain.models.admin.CacheScope;
-import com.cascada.cache.domain.models.key.CacheKeyFactory;
-import com.cascada.cache.domain.models.query.CanonicalQueryObject;
-import com.cascada.cache.domain.models.query.PopularQuery;
-import com.cascada.cache.domain.models.time.BucketMath;
-import com.cascada.cache.domain.models.time.TimeRange;
 import com.cascada.identity.domain.models.QueryHash;
 import java.math.BigInteger;
 import java.time.Clock;
@@ -456,7 +456,7 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
             return new PatternWarmingResult(0, 0);
         }
         Optional<BucketCubeBinding> binding = source == null ? Optional.empty()
-                : certifiedWarming.bindWarmBucket(canonicalObject.physicalSql(), source.source());
+                : certifiedWarming.bindWarmBucket(canonicalObject, source.source());
         int bucketsWarmed = 0;
         int bucketsSkipped = 0;
         // README caveat 1: warm only COMPLETE buckets. The bucket key claims the FULL window

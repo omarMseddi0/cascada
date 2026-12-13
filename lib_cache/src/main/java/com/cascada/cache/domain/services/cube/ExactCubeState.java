@@ -1,5 +1,6 @@
 package com.cascada.cache.domain.services.cube;
 
+import com.cascada.cache.domain.exceptions.CubePopulationBoundException;
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
 import com.cascada.cache.domain.models.cube.CubeColumnType;
 import com.cascada.cache.domain.models.cube.CubeKeyFilter;
@@ -121,7 +122,9 @@ final class ExactCubeState {
                     }
                     var state = states.computeIfAbsent(key, ignored -> new CubeAccumulator());
                     state.presence = Math.addExact(state.presence, merged.longAt(row, presence));
-                    require(state.presence >= 0 && state.presence <= MAX_PRESENT);
+                    if (state.presence < 0 || state.presence > MAX_PRESENT) {
+                        throw new CubePopulationBoundException(state.presence);
+                    }
                     if (!merged.isNullAt(row, value)) {
                         state.nonNull = true;
                         state.value = Math.addExact(state.value, merged.longAt(row, value));

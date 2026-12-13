@@ -64,7 +64,7 @@ public final class AggregateFunctionResolver {
      * name-sniffing heuristic only for columns the specs did not claim.
      */
     public static AggregateFunction resolve(String column, Map<String, AggregateFunction> byOutputColumn) {
-        AggregateFunction parsed = byOutputColumn.get(normalize(column));
+        AggregateFunction parsed = declaredFunction(column, byOutputColumn);
         if (parsed != null) {
             return parsed;
         }
@@ -77,6 +77,18 @@ public final class AggregateFunctionResolver {
         }
         // SUM and COUNT both combine additively across buckets.
         return AggregateFunction.SUM;
+    }
+
+    static AggregateFunction declaredFunction(String column, Map<String, AggregateFunction> functions) {
+        AggregateFunction exact = functions.get(column);
+        if (exact != null) return exact;
+        String identity = normalize(column);
+        AggregateFunction normalized = functions.get(identity);
+        if (normalized != null) return normalized;
+        for (var entry : functions.entrySet()) {
+            if (normalize(entry.getKey()).equals(identity)) return entry.getValue();
+        }
+        return null;
     }
 
     /** Maps a SQL aggregate keyword to its combine op; {@code null} for anything not distributive. */

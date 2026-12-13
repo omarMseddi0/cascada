@@ -1,6 +1,5 @@
 package com.cascada.cache.domain.services.merge;
 
-import com.cascada.cache.domain.models.frame.ColumnNames;
 import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.merge.AggregateFunction;
@@ -36,7 +35,7 @@ public final class TypedFrameAggregator {
                 measures.add(column);
                 continue;
             }
-            AggregateFunction declaredFunction = declaredFunction(column, functions);
+            AggregateFunction declaredFunction = AggregateFunctionResolver.declaredFunction(column, functions);
             if (declaredFunction == AggregateFunction.MINIMUM || declaredFunction == AggregateFunction.MAXIMUM) {
                 measures.add(column);
                 continue;
@@ -45,16 +44,6 @@ public final class TypedFrameAggregator {
                     + column + "'");
         }
         return measures;
-    }
-
-    private static AggregateFunction declaredFunction(String column, Map<String, AggregateFunction> functions) {
-        String wanted = ColumnNames.identity(column);
-        for (Map.Entry<String, AggregateFunction> entry : functions.entrySet()) {
-            if (ColumnNames.identity(entry.getKey()).equals(wanted)) {
-                return entry.getValue();
-            }
-        }
-        return null;
     }
 
     /** Reject incompatible cached partials before reading values; schema mismatches lose data. */

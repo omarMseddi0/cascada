@@ -150,7 +150,7 @@ public final class GapQueryBuilder {
                     && alias.operand(0) instanceof SqlBasicCall expression
                     && SqlTrees.ARITHMETIC.contains(expression.getKind())
                     && SqlTrees.containsAggregate(expression)) {
-                expandIngredients(expression, expanded, emittedIngredients);
+                expandIngredients(select, expression, expanded, emittedIngredients);
             } else {
                 expanded.add(item);
             }
@@ -177,14 +177,14 @@ public final class GapQueryBuilder {
         projections.add(aliased("MIN(TYPEOF(" + argument + "))", AverageIngredients.typeColumn(name)));
     }
 
-    private void expandIngredients(SqlNode node, List<SqlNode> expanded, Set<String> emitted) {
+    private void expandIngredients(SqlSelect select, SqlNode node, List<SqlNode> expanded, Set<String> emitted) {
         if (!(node instanceof SqlBasicCall call)) return;
         if (SqlTrees.isAggregateCall(call)) {
-            String expression = CalciteSql.unparse(call);
-            if (emitted.add(expression)) expanded.add(aliased(expression, CompositeIngredientNames.alias(expression)));
+            String alias = CompositeIngredientNames.alias(select, call);
+            if (emitted.add(alias)) expanded.add(aliased(CalciteSql.unparse(call), alias));
             return;
         }
-        for (SqlNode operand : call.getOperandList()) expandIngredients(operand, expanded, emitted);
+        for (SqlNode operand : call.getOperandList()) expandIngredients(select, operand, expanded, emitted);
     }
 
     private static SqlNode aliased(String expression, String name) {

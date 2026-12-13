@@ -11,6 +11,28 @@ class ExactCubeSqlAdapterTest {
     private static final ExactCubeSqlAdapter ADAPTER = new ExactCubeSqlAdapter(Set.of("/facts"), "ts");
     private static final String FILTER = " FROM delta.`/facts` WHERE ts > -1 AND ts <= 86399";
 
+    @Test void followsPhysicalColumnsThroughRenamesAndRejectsHiddenOrAmbiguousInputs() {
+        String projection = "SELECT region AS zone, amount AS metric, device AS kind, ts AS epoch FROM delta.`/facts`";
+        String query = "WITH sliced AS (" + projection + ") SELECT zone AS area, AVG(metric) AS mean FROM sliced "
+                + "WHERE epoch >= 0 AND epoch < 86400 AND kind = 'x' GROUP BY zone";
+        var recognized = ADAPTER.recognize(query).orElseThrow();
+        assertThat(recognized.grain()).containsExactly("region");
+        assertThat(recognized.input()).isEqualTo("amount");
+        assertThat(recognized.predicate()).contains("device").doesNotContain("kind");
+        assertThat(recognized.outerSql()).isNull();
+        for (String altered : java.util.List.of(
+                query.replace("AVG(metric)", "AVG(amount)"),
+                query.replace("amount AS metric", "amount + 10 AS metric"),
+                query.replace("device AS kind", "device AS zone"),
+                query.replace("device AS kind", "device AS ZONE"),
+                query.replace("device AS kind", "wrong.device AS kind"),
+                query.replace("kind = 'x'", "device = 'x'"),
+                query.replace(projection, projection + " LIMIT 1"),
+                query.replace("SELECT region", "SELECT DISTINCT region"))) {
+            assertThat(ADAPTER.recognize(altered)).as(altered).isEmpty();
+        }
+    }
+
     @Test void translatesInclusiveAndStrictEpochBoundsToHalfOpenInterval() {
         var query = ADAPTER.recognize("SELECT region, AVG(amount) AS mean" + FILTER
                 + " GROUP BY region ORDER BY mean DESC, region LIMIT 10").orElseThrow();

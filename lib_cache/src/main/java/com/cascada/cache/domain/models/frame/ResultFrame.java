@@ -171,27 +171,6 @@ public final class ResultFrame {
         return ((String[]) columns[column])[row];
     }
 
-    /** String form without boxing; used when a numeric value is a grouping dimension. */
-    public String stringValueAt(int row, int column) {
-        checkCell(row, column);
-        if (!isPresent(row, column)) {
-            return null;
-        }
-        return switch (indexedTypes[column]) {
-            case STRING -> ((String[]) columns[column])[row];
-            case DECIMAL -> ((java.math.BigDecimal[]) columns[column])[row].toPlainString();
-            case LONG -> Long.toString(((long[]) columns[column])[row]);
-            case DOUBLE -> Double.toString(((double[]) columns[column])[row]);
-        };
-    }
-
-    /** Nullable numeric measure with the aggregation engine's NaN-as-absent convention. */
-    public double measureAt(int row, int column) {
-        checkType(column, ColumnType.DOUBLE);
-        checkCell(row, column);
-        return isPresent(row, column) ? ((double[]) columns[column])[row] : Double.NaN;
-    }
-
     /**
      * Lazy legacy row view. Calling this method does not materialize all rows, but each requested
      * row map is still an object-level adapter; high-throughput code must use indexed accessors.

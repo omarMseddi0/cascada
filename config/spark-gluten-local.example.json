@@ -1,0 +1,14 @@
+{
+  "spark.plugins": "org.apache.gluten.GlutenPlugin",
+  "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension,org.apache.gluten.extension.GlutenSessionExtensions",
+  "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
+  "spark.shuffle.manager": "org.apache.spark.shuffle.sort.ColumnarShuffleManager",
+  "spark.memory.offHeap.enabled": "true",
+  "spark.memory.offHeap.size": "6g",
+  "spark.gluten.memory.isolation": "true",
+  "spark.gluten.sql.columnar.backend.velox.spillStrategy": "auto",
+  "spark.gluten.memory.dynamic.offHeap.sizing.enabled": "false",
+  "spark.sql.ansi.enabled": "false",
+  "spark.executor.extraClassPath": "/opt/spark/jars/gluten.jar",
+  "spark.driver.extraClassPath": "/opt/spark/jars/gluten.jar"
+}

@@ -53,6 +53,23 @@ class ValkeyFreshnessIntegrationTest {
         }
     }
 
+    @Test void invalidMetadataCannotDoubleCountAnEntireBatch() {
+        try (var client = io.lettuce.core.RedisClient.create(URL);
+             var connection = client.connect();
+             var popularity = new ValkeyQueryPopularityAdapter(URL, Duration.ofDays(1))) {
+            var first = new QueryHash(UUID.randomUUID().toString().replace("-", ""));
+            var second = new QueryHash(UUID.randomUUID().toString().replace("-", ""));
+            String key = "QT:V1:META:" + second.value();
+            connection.sync().set(key, "incompatible");
+            popularity.recordObservation(first, "SELECT 1");
+            popularity.recordObservation(second, "SELECT 2");
+            assertThat(popularity.hitCount(first)).isZero();
+            connection.sync().del(key);
+            assertThat(popularity.hitCount(first)).isOne();
+            assertThat(popularity.hitCount(second)).isOne();
+        }
+    }
+
     @Test void popularityAccumulatesLocallyThenFlushesCountsInOneBatch() {
         io.lettuce.core.RedisClient client = io.lettuce.core.RedisClient.create(URL);
         try (var connection = client.connect(); var popularity = new ValkeyQueryPopularityAdapter(URL, Duration.ofDays(1))) {

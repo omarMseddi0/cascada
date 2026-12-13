@@ -4,6 +4,7 @@ import com.cascada.cache.domain.models.cube.CachedShapeEntry;
 import com.cascada.cache.domain.models.cube.QueryShape;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.hashing.HashComponents;
+import com.cascada.cache.domain.models.merge.AggregateFunction;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
 import com.cascada.cache.domain.models.time.TimeRange;
 import java.util.HashSet;
@@ -81,16 +82,21 @@ public final class CubeShapeCatalog {
                 new HashSet<>(components.aggregates()));
     }
 
-    /** The production shape includes source and output aliases, both required for safe reuse. */
+    /** Bind result labels to physical keys before evaluating any filter on a stored frame. */
     public static QueryShape shapeOf(CanonicalQueryObject query) {
-        HashComponents components = query.hashComponents();
+        var layout = query.bucketLayout();
+        boolean stable = !layout.projections().isEmpty();
+        HashComponents components = stable ? layout.identity() : query.hashComponents();
+        var measures = new LinkedHashMap<String, AggregateFunction>();
+        query.metadata().measureAggregates().forEach((name, function) ->
+                measures.put(layout.storedLabel(name), function));
         return QueryShape.builder()
                 .groupBy(new HashSet<>(components.groupBy()))
                 .filters(new HashSet<>(components.filters()))
                 .aggregates(new HashSet<>(components.aggregates()))
                 .sources(new HashSet<>(query.sourceSignature()))
-                .outputAggregates(query.metadata().measureAggregates())
-                .projectionSignature(query.projectionSignature())
+                .outputAggregates(measures)
+                .projectionSignature(stable ? layout.projections() : query.projectionSignature())
                 .build();
     }
 

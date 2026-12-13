@@ -1,15 +1,15 @@
 package com.cascada.cache.domain.services.cube;
 
-import com.cascada.cache.domain.models.cube.CubePlannerGroup;
-import com.cascada.cache.domain.models.cube.CubeAverageColumn;
-import com.cascada.cache.domain.services.merge.SparkAverage;
+import com.cascada.cache.domain.exceptions.CubeRollUpUnavailableException;
 import com.cascada.cache.domain.models.cube.CachedShapeEntry;
+import com.cascada.cache.domain.models.cube.CubeAverageColumn;
+import com.cascada.cache.domain.models.cube.CubePlannerGroup;
 import com.cascada.cache.domain.models.cube.QueryShape;
 import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.frame.ResultFrameBuilder;
 import com.cascada.cache.domain.models.merge.AggregateFunction;
-import com.cascada.cache.domain.exceptions.CubeRollUpUnavailableException;
+import com.cascada.cache.domain.services.merge.SparkAverage;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -61,10 +61,6 @@ public final class CubeSubsumptionPlanner {
             return candidate.projectionSignature().isEmpty() && query.projectionSignature().isEmpty();
         }
         return candidate.projectionSignature().containsAll(query.projectionSignature());
-    }
-
-    public boolean isGroupBySuperset(QueryShape candidate, QueryShape query) {
-        return candidate.groupBy().containsAll(query.groupBy());
     }
 
     public boolean areAggregatesCompatible(QueryShape query) {

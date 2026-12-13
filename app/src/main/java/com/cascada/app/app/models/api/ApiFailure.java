@@ -1,5 +1,7 @@
 package com.cascada.app.app.models.api;
 
+import com.cascada.cache.domain.exceptions.DuplicateResultColumnException;
+import com.cascada.cache.domain.exceptions.UnsupportedResultTypeException;
 import com.cascada.app.app.exceptions.InvalidRequestException;
 import com.cascada.cache.domain.exceptions.InvalidCachePrefixException;
 import com.cascada.cache.domain.exceptions.InvalidWarmWindowException;
@@ -26,6 +28,12 @@ public record ApiFailure(String code, String message) {
         }
         if (failure instanceof JsonProcessingException) {
             return new ApiFailure("INVALID_REQUEST", "Malformed JSON request");
+        }
+        if (failure instanceof DuplicateResultColumnException) {
+            return new ApiFailure("UNSUPPORTED_QUERY", "Use a unique alias for each output column");
+        }
+        if (failure instanceof UnsupportedResultTypeException) {
+            return new ApiFailure("UNSUPPORTED_QUERY", "The requested column type cannot be represented in a result frame");
         }
         if (failure instanceof UncacheableQueryException) {
             return new ApiFailure("UNSUPPORTED_QUERY", "Query cannot be translated by the configured catalog");

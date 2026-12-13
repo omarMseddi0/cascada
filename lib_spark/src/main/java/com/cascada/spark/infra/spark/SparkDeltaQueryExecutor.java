@@ -1,22 +1,23 @@
 package com.cascada.spark.infra.spark;
 
-import com.cascada.cache.domain.models.cube.CubeColumnType;
-import com.cascada.spark.infra.models.spark.SessionLease;
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
 import com.cascada.cache.domain.models.cancellation.QueryExecutionScope;
-import com.cascada.cache.domain.models.query.BucketSourceBinding;
-import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
+import com.cascada.cache.domain.models.cube.CubeColumnType;
 import com.cascada.cache.domain.models.cube.CubeInterval;
 import com.cascada.cache.domain.models.cube.ExactCubeSource;
 import com.cascada.cache.domain.models.frame.ResultFrame;
+import com.cascada.cache.domain.models.query.BucketSourceBinding;
+import com.cascada.cache.domain.models.query.CompositeArithmetic;
+import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
 import com.cascada.spark.infra.configs.models.SparkSessionConfig;
+import com.cascada.spark.infra.models.spark.SessionLease;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -29,11 +30,11 @@ import org.apache.spark.sql.catalyst.InternalRow;
 import org.apache.spark.sql.delta.DeltaLog;
 import org.apache.spark.sql.delta.Snapshot;
 import org.apache.spark.sql.delta.stats.PreparedDeltaFileIndex;
+import org.apache.spark.sql.execution.QueryExecution;
+import org.apache.spark.sql.execution.SQLExecution;
 import org.apache.spark.sql.execution.datasources.HadoopFsRelation;
 import org.apache.spark.sql.execution.datasources.LogicalRelation;
-import org.apache.spark.sql.execution.QueryExecution;
 import org.apache.spark.sql.types.DataTypes;
-import org.apache.spark.sql.execution.SQLExecution;
 import scala.Option;
 
 /** Runs physical SQL on the shared Spark/Delta session and exposes the cache's primitive frame contract.
@@ -192,6 +193,16 @@ public final class SparkDeltaQueryExecutor implements LatestQueryExecutorPort, A
         } finally {
             sparkSession.catalog().dropTempView(view);
         }
+    }
+
+    @Override
+    public Optional<CompositeArithmetic> compositeArithmetic(String ingredientSql) {
+        var integers = new HashSet<String>();
+        for (var field : sparkSession.sql(ingredientSql).schema().fields()) {
+            if (field.dataType().equals(DataTypes.IntegerType)) integers.add(field.name());
+        }
+        boolean ansi = Boolean.parseBoolean(sparkSession.conf().get("spark.sql.ansi.enabled"));
+        return Optional.of(new CompositeArithmetic(ansi, integers));
     }
 
     @Override

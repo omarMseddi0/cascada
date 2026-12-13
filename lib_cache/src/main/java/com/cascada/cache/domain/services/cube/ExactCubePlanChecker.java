@@ -37,7 +37,7 @@ final class ExactCubePlanChecker {
 
     private static boolean narrowed(ExactCubeQuery query, CubePopulation population, ExactCubeFragment fragment) {
         return mayNarrow(query, population) && fragment.population().equals(unfiltered(population))
-                && fragment.grain().containsAll(query.predicateTypes().keySet());
+                && query.keyFilters().stream().allMatch(filter -> fragment.grain().contains(filter.column()));
     }
 
     static CubePopulation unfiltered(CubePopulation population) {

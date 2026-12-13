@@ -1,11 +1,12 @@
 package com.cascada.cache.infra.tracking;
 
-import com.cascada.cache.infra.models.tracking.PopularityObservation;
-import com.cascada.cache.domain.ports.out.QueryPopularityPort;
 import com.cascada.cache.domain.models.key.CacheKeyConstants;
 import com.cascada.cache.domain.models.query.PopularQuery;
+import com.cascada.cache.domain.ports.out.QueryPopularityPort;
+import com.cascada.cache.infra.models.tracking.PopularityObservation;
 import com.cascada.identity.domain.models.QueryHash;
 import io.lettuce.core.RedisClient;
+import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.async.RedisAsyncCommands;
 import io.lettuce.core.codec.StringCodec;
@@ -21,11 +22,36 @@ import java.util.stream.IntStream;
  * {@code QT:V1:META:<hash>} keeps the physical SQL under a sliding retention, so a query unused for longer
  * than the retention drops out of the top-N and popular queries survive restarts.
  *
- * <p>Observations accumulate in a bounded in-memory buffer. A background thread pipelines one
- * update per hash every ten seconds; the request path never performs Redis I/O.
+ * <p>Observations accumulate in a bounded in-memory buffer. A background thread submits one
+ * atomic update per batch every ten seconds; the request path never performs Redis I/O.
  */
 public final class ValkeyQueryPopularityAdapter implements QueryPopularityPort, AutoCloseable {
 
+    // A failed flush restores the entire batch. Reject incompatible metadata before
+    // incrementing any score, including scores of healthy members in the same batch.
+    private static final String PUBLISH = """
+            for i = 2, #KEYS do
+                local kind = redis.call('TYPE', KEYS[i]).ok
+                if kind ~= 'none' and kind ~= 'hash' then
+                    return redis.error_reply('ERR invalid popularity metadata')
+                end
+            end
+            for i = 2, #KEYS do
+                local j = 3 * (i - 2) + 3
+                redis.call('ZINCRBY', KEYS[1], ARGV[j+1], ARGV[j])
+                redis.call('HSET', KEYS[i], ARGV[1], ARGV[j+2])
+                redis.call('EXPIRE', KEYS[i], ARGV[2])
+            end
+            return 1
+            """;
+    private static final String PRUNE = """
+            for i = 2, #KEYS do
+                if redis.call('HEXISTS', KEYS[i], ARGV[1]) == 0 then
+                    redis.call('ZREM', KEYS[1], ARGV[i])
+                end
+            end
+            return 1
+            """;
     private static final String PHYSICAL_SQL_FIELD = "physical_sql";
     /** Over-read the ranking because members whose metadata expired are skipped and pruned. */
     private static final int EXPIRED_MEMBER_HEADROOM = 3;
@@ -69,15 +95,19 @@ public final class ValkeyQueryPopularityAdapter implements QueryPopularityPort, 
             }
             try {
                 RedisAsyncCommands<String, String> commands = connection.async();
-                java.util.List<CompletableFuture<?>> writes = new java.util.ArrayList<>(batch.size() * 3);
+                var keys = new java.util.ArrayList<String>();
+                var args = new java.util.ArrayList<String>();
+                keys.add(CacheKeyConstants.QUERY_TRACKER_TOP_SORTED_SET_KEY);
+                args.add(PHYSICAL_SQL_FIELD);
+                args.add(Long.toString(retention.toSeconds()));
                 batch.forEach((hash, observation) -> {
-                    String key = metadataKey(hash.value());
-                    writes.add(commands.zincrby(CacheKeyConstants.QUERY_TRACKER_TOP_SORTED_SET_KEY,
-                            observation.count(), hash.value()).toCompletableFuture());
-                    writes.add(commands.hset(key, PHYSICAL_SQL_FIELD, observation.sql()).toCompletableFuture());
-                    writes.add(commands.expire(key, retention).toCompletableFuture());
+                    keys.add(metadataKey(hash.value()));
+                    args.add(hash.value());
+                    args.add(Long.toString(observation.count()));
+                    args.add(observation.sql());
                 });
-                CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
+                commands.eval(PUBLISH, ScriptOutputType.INTEGER, keys.toArray(String[]::new),
+                                args.toArray(String[]::new)).toCompletableFuture()
                         .get(5, java.util.concurrent.TimeUnit.SECONDS);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
@@ -126,8 +156,17 @@ public final class ValkeyQueryPopularityAdapter implements QueryPopularityPort, 
                 .filter(index -> physicalSql.get(index) == null)
                 .mapToObj(rankedHashes::get)
                 .toArray(String[]::new);
-        Optional.of(expiredHashes).filter(hashes -> hashes.length > 0)
-                .ifPresent(hashes -> commands.zrem(CacheKeyConstants.QUERY_TRACKER_TOP_SORTED_SET_KEY, hashes));
+        if (expiredHashes.length > 0) {
+            var keys = new String[expiredHashes.length + 1];
+            var fields = new String[expiredHashes.length + 1];
+            keys[0] = CacheKeyConstants.QUERY_TRACKER_TOP_SORTED_SET_KEY;
+            fields[0] = PHYSICAL_SQL_FIELD;
+            for (int i = 0; i < expiredHashes.length; i++) {
+                keys[i + 1] = metadataKey(expiredHashes[i]);
+                fields[i + 1] = expiredHashes[i];
+            }
+            commands.eval(PRUNE, ScriptOutputType.INTEGER, keys, fields);
+        }
         return IntStream.range(0, rankedHashes.size())
                 .filter(index -> physicalSql.get(index) != null)
                 .mapToObj(index -> new PopularQuery(new QueryHash(rankedHashes.get(index)), physicalSql.get(index)))

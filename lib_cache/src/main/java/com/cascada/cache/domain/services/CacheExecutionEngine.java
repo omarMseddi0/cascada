@@ -118,7 +118,9 @@ public final class CacheExecutionEngine {
         this.wholeWindowCubes = new WholeWindowCubeReuse(cacheBackend, cubeCatalog, timeBucketCalculator, clock);
         this.frameMergeService = new FrameMergeService(configuration.fixedStepSeconds(),
                 configuration.timeColumnName(), configuration.mergeWorkerCount(),
-                Objects.requireNonNull(mergeExecutor, "mergeExecutor"));
+                Objects.requireNonNull(mergeExecutor, "mergeExecutor"),
+                query -> queryExecutor.compositeArithmetic(gapQueryRewriter.buildGapQuery(query.physicalSql(),
+                        new GapPlan(Optional.of(query.timeRange()), List.of(), Optional.empty()))));
     }
 
     /** Read only this query hash, and only if its buckets cover the entire requested window. */
@@ -341,7 +343,7 @@ public final class CacheExecutionEngine {
             }
             deliveredFrames[0]++;
             if (frame.isPresent()) {
-                merge.add(frame.get());
+                merge.addCached(frame.get());
             } else {
                 vanishedBucketStarts.add(cachedBucketStarts.get(index));
             }

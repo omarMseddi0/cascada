@@ -77,6 +77,7 @@ final class BucketWarmer {
             if (certified.isEmpty()) return false;
             frame = certified.orElseThrow();
         }
+        frame = query.bucketLayout().store(frame);
         boolean decimalComposite = !query.metadata().compositeAliases().isEmpty()
                 && frame.columnTypes().containsValue(ColumnType.DECIMAL);
         if (frame.hasLossyStrings() || decimalComposite || frame.rowCount() > configuration.maximumCachedRows()) {

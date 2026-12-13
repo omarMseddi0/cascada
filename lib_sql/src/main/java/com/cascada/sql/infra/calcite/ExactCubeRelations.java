@@ -18,7 +18,6 @@ import org.apache.calcite.sql.SqlSelect;
 import org.apache.calcite.sql.SqlSelectKeyword;
 import org.apache.calcite.sql.SqlWith;
 import org.apache.calcite.sql.SqlWithItem;
-import org.apache.calcite.sql.util.SqlShuttle;
 
 /** Finds independent aggregate relations while leaving resolution of the surrounding SQL to Spark. */
 final class ExactCubeRelations {
@@ -33,7 +32,7 @@ final class ExactCubeRelations {
     List<SqlSelect> aggregates() {
         var candidates = new ArrayList<SqlSelect>();
         Set<SqlNode> ordered = Collections.newSetFromMap(new IdentityHashMap<>());
-        root.accept(new SqlShuttle() {
+        root.accept(new ExpressionShuttle() {
             private final Set<SqlNode> visited = Collections.newSetFromMap(new IdentityHashMap<>());
             private Map<String, SqlWithItem> scope = Map.of();
 
@@ -89,49 +88,43 @@ final class ExactCubeRelations {
         return candidates;
     }
 
-    String sourcePath(SqlSelect aggregate, java.util.function.BiConsumer<SqlNode, String> collectFilter) {
+    /** Resolve only single-source, row-preserving SELECTs. Visit the physical source first. */
+    List<SqlSelect> sourceChain(SqlSelect aggregate, boolean topLevel) {
+        var chain = new ArrayList<SqlSelect>();
+        var referenced = Collections.newSetFromMap(new IdentityHashMap<SqlWithItem, Boolean>());
         SqlSelect select = aggregate;
         while (true) {
+            chain.add(select);
             SqlNode from = select.getFrom();
             SqlNode input = SqlTrees.stripAlias(from);
-            String qualifier = null;
-            if (from != input) {
-                var alias = (SqlCall) from;
-                require(alias.operandCount() == 2 && alias.operand(1) instanceof SqlIdentifier);
-                qualifier = ((SqlIdentifier) alias.operand(1)).getSimple();
-            }
-            if (select.getWhere() != null) {
-                collectFilter.accept(select.getWhere(), qualifier);
-            }
+            if (from != input) require(((SqlCall) from).operandCount() == 2);
             if (input instanceof SqlIdentifier table) {
-                if (table.names.size() == 2 && table.names.getFirst().equalsIgnoreCase("delta")) {
-                    return table.names.getLast();
-                }
+                if (table.names.size() == 2 && table.names.getFirst().equalsIgnoreCase("delta")) break;
                 require(table.isSimple());
                 var cte = scopes.getOrDefault(select, Map.of()).get(key(table.getSimple()));
-                require(cte != null);
-                require(cte.name.getSimple().equals(table.getSimple()));
-                require(cte.columnList == null);
+                require(cte != null && cte.name.getSimple().equals(table.getSimple()));
+                require(cte.columnList == null && referenced.add(cte));
                 input = cte.query;
             }
             require(input instanceof SqlSelect && transparent((SqlSelect) input));
             select = (SqlSelect) input;
         }
+        // Replacing the entire statement must not hide errors in unrelated definitions.
+        SqlNode body = root instanceof SqlOrderBy order ? order.query : root;
+        if (topLevel && body instanceof SqlWith with) require(referenced.size() == with.withList.size());
+        return chain.reversed();
     }
 
     private static boolean transparent(SqlSelect select) {
-        var projection = select.getSelectList();
         return !select.hasHints() && !select.isDistinct() && !select.isKeywordPresent(SqlSelectKeyword.STREAM)
                 && select.getGroup() == null && select.getHaving() == null && select.getQualify() == null
                 && select.getWindowList().isEmpty() && (select.getOrderList() == null || select.getOrderList().isEmpty())
-                && select.getFetch() == null && select.getOffset() == null
-                && projection.size() == 1 && projection.get(0) instanceof SqlIdentifier star
-                && star.isStar() && star.names.size() == 1;
+                && select.getFetch() == null && select.getOffset() == null;
     }
 
     String statement(String path, SqlSelect replacement, String relation) {
         SqlNode substitute = CalciteSql.parseQuery("SELECT * FROM " + relation);
-        var rewriter = new SqlShuttle() {
+        var rewriter = new ExpressionShuttle() {
             private final Set<String> ctes = new java.util.HashSet<>();
 
             @Override public SqlNode visit(SqlCall call) {

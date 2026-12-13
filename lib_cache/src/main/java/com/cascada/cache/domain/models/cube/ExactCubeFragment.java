@@ -8,12 +8,12 @@ import lombok.Builder;
 @Builder
 public record ExactCubeFragment(String generation, CubePopulation population, CubeInterval interval,
                                 List<String> grain, Set<CubeMeasure> measures, int rows,
-                                int compressedBytes, int decodedBytes, String digest, String bucketKey, String averageAlias,
+                                int compressedBytes, int decodedBytes, String digest, String bucketKey, CubeColumns columns,
                                 String sourceCertificate) {
     public ExactCubeFragment(String generation, CubePopulation population, CubeInterval interval,
                              List<String> grain, Set<CubeMeasure> measures, int rows,
                              int compressedBytes, int decodedBytes, String digest) {
-        this(generation, population, interval, grain, measures, rows, compressedBytes, decodedBytes, digest, "", "", "");
+        this(generation, population, interval, grain, measures, rows, compressedBytes, decodedBytes, digest, "", CubeColumns.average(""), "");
     }
 
     public ExactCubeFragment {

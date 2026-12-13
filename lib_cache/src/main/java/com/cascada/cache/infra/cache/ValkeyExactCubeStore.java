@@ -1,14 +1,15 @@
 package com.cascada.cache.infra.cache;
 
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
-import com.cascada.cache.infra.serialization.CacheFrameCodec;
-import com.cascada.cache.domain.ports.out.ExactCubeStorePort;
-import com.cascada.cache.domain.models.frame.ResultFrame;
-import com.cascada.cache.domain.models.key.CacheKeyConstants;
-import com.cascada.cache.domain.models.cube.ExactCubeFragment;
-import com.cascada.cache.domain.models.cube.CubePopulation;
+import com.cascada.cache.domain.models.cube.CubeColumns;
 import com.cascada.cache.domain.models.cube.CubeInterval;
 import com.cascada.cache.domain.models.cube.CubeMeasure;
+import com.cascada.cache.domain.models.cube.CubePopulation;
+import com.cascada.cache.domain.models.cube.ExactCubeFragment;
+import com.cascada.cache.domain.models.frame.ResultFrame;
+import com.cascada.cache.domain.models.key.CacheKeyConstants;
+import com.cascada.cache.domain.ports.out.ExactCubeStorePort;
+import com.cascada.cache.infra.serialization.CacheFrameCodec;
 import io.lettuce.core.Range;
 import io.lettuce.core.RedisFuture;
 import io.lettuce.core.ScriptOutputType;
@@ -27,10 +28,10 @@ import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.function.BiConsumer;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 /** Scoped shape index referring to the ordinary bucket payloads. */
@@ -84,6 +85,18 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
                 end
                 redis.call('DEL', manifest)
             end
+            """;
+    // Posting sets can outlive individual manifests. Check again inside Valkey:
+    // a concurrent warm may already have published a fresh bucket under this key.
+    private static final String PRUNE_EXPIRED = """
+            for i = 1, #ARGV do
+                if redis.call('EXISTS', KEYS[i]) == 0 then
+                    for j = #ARGV + 1, #KEYS do
+                        redis.call('ZREM', KEYS[j], ARGV[i])
+                    end
+                end
+            end
+            return 1
             """;
     private static final String FORGET_REFERENCE = RETIRE_MANIFEST + """
             if redis.call('HGET', KEYS[2], 'descriptor') == ARGV[1] then retire(KEYS[1], KEYS[2]) end
@@ -147,11 +160,16 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
         var replies = backend.readCubeManifests(buckets.stream().map(ValkeyExactCubeStore::manifestKey).toList(),
                 MANIFEST_INDEX, MANIFEST_DESCRIPTOR);
         var manifests = new ArrayList<ExactCubeFragment>();
+        var missing = new ArrayList<String>();
         var bucket = buckets.iterator();
         for (var fields : replies) {
             QueryCancellation.requireCurrentActive();
             String expectedBucket = bucket.next();
-            if (fields.size() != 2 || fields.get(1) == null || !Arrays.equals(expectedIndex, fields.get(0))) continue;
+            if (fields.size() != 2 || fields.get(1) == null) {
+                missing.add(expectedBucket);
+                continue;
+            }
+            if (!Arrays.equals(expectedIndex, fields.get(0))) continue;
             var fragment = parseManifest(population, fields.get(1));
             // A manifest can be replaced between the posting read and HMGET. Its current
             // metadata must independently satisfy the requested grain, measures and interval.
@@ -159,6 +177,16 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
                     || Collections.disjoint(fragment.measures(), measures)) continue;
             var range = rangesByStart.floorEntry(fragment.interval().start());
             if (range != null && range.getValue().contains(fragment.interval())) manifests.add(fragment);
+        }
+        if (!missing.isEmpty()) {
+            var keys = new ArrayList<byte[]>();
+            missing.forEach(key -> keys.add(manifestKey(key)));
+            for (CubeMeasure measure : measures) {
+                keys.add(posting(index, measure, ""));
+                grain.forEach(column -> keys.add(posting(index, measure, column)));
+            }
+            commands.eval(PRUNE_EXPIRED, ScriptOutputType.INTEGER, keys.toArray(byte[][]::new),
+                    missing.stream().map(ValkeyExactCubeStore::bytes).toArray(byte[][]::new));
         }
         return List.copyOf(manifests);
     }
@@ -225,7 +253,7 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
 
     @Override
     public boolean storeBucket(String key, ResultFrame frame, Duration ttl, String generation,
-                               CubePopulation population, CubeInterval interval, List<String> grain, String averageAlias,
+                               CubePopulation population, CubeInterval interval, List<String> grain, CubeColumns columns,
                                String sourceCertificate) {
         QueryCancellation.requireCurrentActive();
         if (!CacheKeyConstants.isBucketKey(key)) throw new IllegalArgumentException("expected an ordinary bucket key");
@@ -237,13 +265,13 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
                 .population(population)
                 .interval(interval)
                 .grain(grain)
-                .measures(EnumSet.allOf(CubeMeasure.class))
+                .measures(columns.measures())
                 .rows(frame.rowCount())
                 .compressedBytes(payload.length)
                 .decodedBytes(expanded)
                 .digest(digest(payload))
                 .bucketKey(key)
-                .averageAlias(averageAlias)
+                .columns(columns)
                 .sourceCertificate(sourceCertificate)
                 .build();
         Long stored = commands.eval(PUBLISH, ScriptOutputType.INTEGER, manifestKeys(manifest),
@@ -286,21 +314,26 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
                 fragment.measures().stream().sorted().map(Enum::name).collect(Collectors.joining(",")),
                 Integer.toString(fragment.rows()), Integer.toString(fragment.compressedBytes()),
                 Integer.toString(fragment.decodedBytes()), fragment.digest(), fragment.bucketKey(),
-                fragment.averageAlias(), fragment.sourceCertificate());
+                fragment.columns().count(), fragment.sourceCertificate(),
+                fragment.columns().sum() == null ? "" : fragment.columns().sum());
     }
 
     private static ExactCubeFragment parseManifest(CubePopulation population, byte[] descriptor) {
         String[] fields = new String(descriptor, StandardCharsets.UTF_8).split("[|]", -1);
-        if (fields.length != 12 || !fields[8].matches("[a-f0-9]{64}")
+        if ((fields.length != 12 && fields.length != 13) || !fields[8].matches("[a-f0-9]{64}")
                 || !CacheKeyConstants.isBucketKey(fields[9])) return null;
         try {
             UUID.fromString(fields[0].substring(fields[0].lastIndexOf('/') + 1));
             var measures = EnumSet.noneOf(CubeMeasure.class);
             for (String measure : fields[4].split(",")) measures.add(CubeMeasure.valueOf(measure));
             List<String> grain = fields[3].isEmpty() ? List.of() : List.of(fields[3].split(","));
+            // Twelve-field manifests were written by AVG-only producers.
+            CubeColumns columns = fields.length == 12 ? CubeColumns.average(fields[10])
+                    : new CubeColumns(fields[12].isEmpty() ? null : fields[12], fields[10]);
+            if (!columns.measures().equals(measures)) return null;
             return new ExactCubeFragment(fields[0], population,
                     new CubeInterval(Long.parseLong(fields[1]), Long.parseLong(fields[2])), grain, measures,
-                    Integer.parseInt(fields[5]), Integer.parseInt(fields[6]), Integer.parseInt(fields[7]), fields[8], fields[9], fields[10], fields[11]);
+                    Integer.parseInt(fields[5]), Integer.parseInt(fields[6]), Integer.parseInt(fields[7]), fields[8], fields[9], columns, fields[11]);
         } catch (IllegalArgumentException | ArithmeticException corrupt) {
             return null;
         }

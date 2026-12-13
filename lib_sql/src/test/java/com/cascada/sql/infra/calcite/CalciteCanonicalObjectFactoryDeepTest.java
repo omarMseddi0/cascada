@@ -22,6 +22,52 @@ class CalciteCanonicalObjectFactoryDeepTest {
 
     // --- group by + aggregates -------------------------------------------------------------------
 
+    @Test void tableAliasesDoNotSplitCompositeKeysOrTheirStoredIngredients() {
+        var hashes = new com.cascada.cache.domain.services.hashing.QueryHashGenerator();
+        var first = factory.canonicalize("SELECT SUM(a.amount)/COUNT(a.amount) AS ratio FROM events a "
+                + "WHERE a.ts>=0 AND a.ts<172800");
+        var second = factory.canonicalize("SELECT SUM(b.amount)/COUNT(b.amount) AS mean FROM events b "
+                + "WHERE b.ts>=0 AND b.ts<172800");
+        assertThat(hashes.generateQueryHash(first)).isEqualTo(hashes.generateQueryHash(second));
+        assertThat(first.metadata().compositeFormulas().get("ratio"))
+                .isEqualTo(second.metadata().compositeFormulas().get("mean"));
+        var gap = new com.cascada.cache.domain.models.time.GapPlan(java.util.Optional.empty(),
+                java.util.List.of(0L), java.util.Optional.empty());
+        var builder = new GapQueryBuilder("ts", 86400);
+        for (var query : java.util.List.of(first, second)) {
+            assertThat(builder.buildGapQuery(query.physicalSql(), gap))
+                    .contains(CompositeIngredientNames.alias("SUM(amount)"), CompositeIngredientNames.alias("COUNT(amount)"));
+        }
+    }
+
+    @Test void storageKeysIgnorePresentationButPreserveInputAndArithmetic() {
+        var hashes = new com.cascada.cache.domain.services.hashing.QueryHashGenerator();
+        String sql = "SELECT e.region AS city, AVG(e.amount) AS mean FROM events AS e "
+                + "WHERE e.ts>=0 AND e.ts<172800 AND e.device='city' GROUP BY e.region ORDER BY mean";
+        var identity = hashes.generateQueryHash(factory.canonicalize(sql));
+        String renamed = "SELECT f.region AS area, AVG(f.amount) AS metric FROM events AS f "
+                + "WHERE f.ts>=86400 AND f.ts<259200 AND f.device='city' GROUP BY f.region ORDER BY area LIMIT 5";
+        assertThat(hashes.generateQueryHash(factory.canonicalize(renamed))).isEqualTo(identity);
+        for (String different : java.util.List.of(sql.replace("events", "others"), sql.replace("'city'", "'area'"),
+                sql.replace("e.amount", "e.net"), sql.replace("AVG", "SUM"), sql.replace("e.region", "e.zone"),
+                sql.replace("e.region AS city, AVG(e.amount) AS mean", "AVG(e.amount) AS mean, e.region AS city"))) {
+            assertThat(hashes.generateQueryHash(factory.canonicalize(different))).as(different).isNotEqualTo(identity);
+        }
+        String formula = "SELECT SUM(amount)+1 AS adjusted FROM events WHERE ts>=0 AND ts<172800";
+        var first = hashes.generateQueryHash(factory.canonicalize(formula));
+        assertThat(hashes.generateQueryHash(factory.canonicalize(formula.replace("adjusted", "v")))).isEqualTo(first);
+        assertThat(hashes.generateQueryHash(factory.canonicalize(formula.replace("+1", "-1")))).isNotEqualTo(first);
+    }
+
+    @Test void sparkKeywordsInsideQuotedTextAndIntervalsKeepTheirMeaning() {
+        String sql = "SELECT d_year AS year, amount AS returns, 'AS year, returns, <=>, ASYMMETRIC' AS note "
+                + "FROM events WHERE ts BETWEEN 1 AND 10";
+        String rendered = CalciteSql.unparse(CalciteSql.parseQuery(sql));
+        assertThat(rendered).contains("'AS year, returns, <=>, ASYMMETRIC'", "ts BETWEEN 1 AND 10");
+        assertThat(CalciteSql.unparse(CalciteSql.parseQuery(
+                "SELECT YEAR(dt), dt + INTERVAL '1' YEAR FROM events"))).contains("INTERVAL '1' YEAR");
+    }
+
     @Test
     void extractsMultipleGroupByKeysSortedAndDeduped() {
         CanonicalQueryObject canonical = factory.extractCanonicalObjectFromSql(
@@ -164,7 +210,7 @@ class CalciteCanonicalObjectFactoryDeepTest {
         assertThat(canonical.timeRange().startTimestampSeconds()).isZero();
         assertThat(canonical.timeRange().endTimestampSeconds()).isEqualTo(100);
         assertThat(canonical.hashComponents().filters())
-                .anySatisfy(filter -> assertThat(filter).contains("86400 BETWEEN ASYMMETRIC ts AND 172799"));
+                .anySatisfy(filter -> assertThat(filter).contains("86400 BETWEEN ts AND 172799"));
     }
 
     @Test

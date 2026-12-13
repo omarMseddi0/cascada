@@ -1,6 +1,7 @@
 package com.cascada.app.bootstrap;
 
 import com.cascada.cache.domain.models.cube.CubeColumnType;
+import com.cascada.cache.domain.models.cube.CubeColumns;
 import com.cascada.cache.infra.cache.ValkeyCacheBackendAdapter;
 import com.cascada.cache.domain.ports.out.ExactCubeStorePort;
 import com.cascada.cache.domain.services.CachedQueryOperations;
@@ -8,6 +9,7 @@ import com.cascada.cache.domain.services.ExecuteLogicalQueryService;
 import com.cascada.cache.domain.services.cube.ExactCubeExecution;
 import com.cascada.cache.domain.services.cube.BucketSourceResolver;
 import com.cascada.cache.domain.models.query.BucketSourceBinding;
+import com.cascada.cache.domain.models.query.CompositeArithmetic;
 import com.cascada.cache.domain.models.cube.CubeInterval;
 import com.cascada.cache.domain.models.cube.CubeMeasure;
 import com.cascada.cache.domain.models.cube.CubePopulation;
@@ -32,6 +34,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Arrays;
 import com.cascada.app.infra.configs.models.ApplicationSettings;
+import com.cascada.app.infra.configs.models.TableSettings;
 import com.cascada.app.infra.configs.models.EngineSettings;
 import com.cascada.cache.domain.models.cube.ExactCubeFragment;
 import com.cascada.sql.infra.calcite.CalciteCanonicalObjectFactory;
@@ -147,6 +150,271 @@ class ExactCubeDifferentialIntegrationTest {
 
     @AfterAll void shutdown() {
         if (spark != null) spark.stop();
+    }
+
+    @Test void registeredAliasesShareBatchDataButHotViewsRemainIndependent() {
+        var defaults = ApplicationSettings.defaults();
+        var source = new TableSettings(SOURCE, path, Map.of("ts", "ts"), Set.of("ts"));
+        var alternate = new TableSettings("sales_report", path,
+                Map.of("epoch", "ts", "territory", "region", "revenue", "amount"), Set.of("epoch"));
+        var settings = new ApplicationSettings(defaults.server(), defaults.warming(), List.of(source, alternate));
+        String sql = "SELECT territory AS area, AVG(revenue) AS price FROM sales_report "
+                + "WHERE epoch>=0 AND epoch<172800 GROUP BY territory ORDER BY area";
+        String equivalent = "SELECT region AS area, AVG(amount) AS price FROM fact_data "
+                + "WHERE ts>=0 AND ts<172800 GROUP BY region ORDER BY area";
+        try (var engine = factory(SCOPE, true, settings)) {
+            warm(engine, aggregate("AVG", "region", 0, 2, ""), 0, 2);
+            tracked.calls.clear();
+            var actual = engine.executeLogicalQueryUseCase().query(sql);
+            check(equivalent, true, actual, "same-query-cache");
+            assertThat(tracked.calls).isEmpty();
+        }
+        var view = new TableSettings("sales_report", path, alternate.columnMappings(), Set.of("epoch"), "HOT_VIEW");
+        var viewOnly = new ApplicationSettings(defaults.server(), defaults.warming(), List.of(view));
+        try (var engine = factory(SCOPE, true, viewOnly)) {
+            tracked.calls.clear();
+            var actual = engine.executeLogicalQueryUseCase().query(sql);
+            check(equivalent, true, actual, "existing");
+            assertThat(actual.servedThroughCache()).isFalse();
+            assertThat(tracked.calls).hasSize(1);
+        }
+    }
+
+    @Test void renamedCteAndDerivedProjectionsReuseTheSamePhysicalBuckets() {
+        String filtered = "SELECT f.ts AS epoch, f.region AS market, f.device AS platform, f.amount AS revenue "
+                + "FROM fact_data f WHERE f.ts >= 0 AND f.ts < 259200";
+        String cte = "WITH raw_data AS (" + filtered + "), sliced AS ("
+                + "SELECT market AS territory, revenue AS metric FROM raw_data WHERE platform = 'x') "
+                + "SELECT territory AS area, AVG(metric) AS mean FROM sliced GROUP BY territory ORDER BY area";
+        String derived = "SELECT d.market AS area, AVG(d.revenue) AS mean FROM (" + filtered
+                + ") d WHERE d.platform = 'x' GROUP BY d.market ORDER BY area";
+        String producer = aggregate("AVG", "region, device", 0, 3, "");
+        try (var engine = factory(SCOPE, true)) {
+            var entry = engine.executeLogicalQueryUseCase();
+            var keys = warm(engine, producer, 0, 2);
+            for (String sql : List.of(cte, derived)) {
+                tracked.calls.clear();
+                var result = entry.query(sql);
+                check(sql, true, result, "exact-cube");
+                assertThat(result.exactCubeTrace().fragments()).extracting(ExactCubeFragment::bucketKey)
+                        .containsExactlyInAnyOrderElementsOf(keys);
+                assertThat(result.exactCubeTrace().residualSql()).singleElement().asString()
+                        .contains("172800", "259200", "device").doesNotContain("platform", "metric");
+                assertThat(tracked.calls).hasSize(1);
+            }
+            warm(engine, producer, 2, 3);
+            for (String sql : List.of(cte, derived, cte.replace("sliced", "variant").replace("territory", "zone"))) {
+                tracked.calls.clear();
+                var result = entry.query(sql);
+                check(sql, true, result, "exact-cube");
+                assertThat(result.exactCubeTrace().fragments()).hasSize(3);
+                assertThat(tracked.calls).isEmpty();
+            }
+            String computed = derived.replace("f.amount AS revenue", "f.amount + 1 AS revenue");
+            check(computed, true, entry.query(computed), "existing");
+            String distinct = derived.replace("SELECT f.ts", "SELECT DISTINCT f.ts");
+            check(distinct, true, entry.query(distinct), "existing");
+        }
+    }
+
+    @Test void warmArithmeticAndLabelsMatchSparkAcrossCoverageLayouts() {
+        String from = " FROM fact_data WHERE ts >= 0 AND ts < 172800";
+        try (var engine = factory(SCOPE, true)) {
+            var entry = engine.executeLogicalQueryUseCase();
+            for (String projection : List.of(
+                    "SUM(amount) AS s, 7 AS k, 1+2 AS n",
+                    "MAX(amount) AS v, MIN(amount) AS V",
+                    "MIN(amount) AS `a b`, MAX(amount) AS ab",
+                    "SUM(amount), COUNT(amount), MIN(amount), MAX(amount)")) {
+                String sql = "SELECT " + projection + from;
+                var expected = oracle.execute(physical(sql));
+                for (int day = 0; day < 2; day++) {
+                    warm(engine, sql, day, day + 1);
+                    var actual = entry.query(sql);
+                    assertThat(actual.servedThroughCache()).as(sql).isTrue();
+                    assertSameFrame(expected, actual.frame(), false, sql);
+                }
+            }
+        }
+    }
+
+    @Test void cachedArithmeticRespectsSessionAndIntegralWidth() {
+        String previous = spark.conf().get("spark.sql.ansi.enabled");
+        var reference = spark.newSession();
+        var direct = new SparkDeltaQueryExecutor(reference);
+        try (var engine = factory(SCOPE, true)) {
+            var entry = engine.executeLogicalQueryUseCase();
+            for (String mode : List.of("false", "true")) {
+                spark.conf().set("spark.sql.ansi.enabled", mode);
+                reference.conf().set("spark.sql.ansi.enabled", mode);
+                for (String projection : List.of("SUM(amount)/0", "MAX(amount)+2147483647", "MAX(amount)*100000000")) {
+                    String sql = "SELECT " + projection + " AS v FROM fact_data WHERE ts>=0 AND ts<172800";
+                    warm(engine, sql, 0, 2);
+                    if (Boolean.parseBoolean(mode)) {
+                        String error = sparkCondition(() -> direct.execute(physical(sql)));
+                        assertThat(sparkCondition(() -> entry.query(sql))).as(sql).isEqualTo(error);
+                    } else {
+                        var actual = entry.query(sql);
+                        assertThat(actual.servedThroughCache()).as(sql).isTrue();
+                        assertSameFrame(direct.execute(physical(sql)), actual.frame(), false, sql);
+                    }
+                }
+            }
+        } finally {
+            spark.conf().set("spark.sql.ansi.enabled", previous);
+        }
+    }
+
+    @Test void logicalBetweenAndDecimalExportRoundTripThroughSpark() throws Exception {
+        try (var engine = factory(SCOPE, true)) {
+            var entry = engine.executeLogicalQueryUseCase();
+            for (String predicate : List.of("ts BETWEEN 0 AND 172799", "amount BETWEEN -5 AND 5",
+                    "region NOT BETWEEN 'a' AND 'z'", "ts>=0 AND ts<172800 AND NOT (amount BETWEEN 0 AND 20)")) {
+                String sql = "SELECT COUNT(*) AS n FROM fact_data WHERE " + predicate;
+                assertSameFrame(oracle.execute(physical(sql)), entry.query(sql).frame(), false, sql);
+            }
+            String sql = "SELECT CAST(0.1 AS DECIMAL(38,38)) AS v FROM fact_data WHERE ts=0 LIMIT 1";
+            var frame = entry.query(sql).frame();
+            var file = QueryResponseEncoder.parquet(frame);
+            try {
+                var read = spark.read().parquet(file.toString());
+                assertThat(read.schema().fields()[0].dataType().catalogString()).isEqualTo("decimal(38,38)");
+                assertThat(read.first().getDecimal(0)).isEqualByComparingTo("0.1");
+            } finally {
+                QueryResponseEncoder.deleteParquet(file);
+            }
+        }
+    }
+
+    @Test void aliasOnlyChangesSharePayloadAndKeepEveryCallersSchema() throws Exception {
+        String template = "SELECT region AS r%d, AVG(amount) AS a%d FROM fact_data "
+                + "WHERE ts>=0 AND ts<172800 GROUP BY region ORDER BY r%d NULLS LAST";
+        String first = template.formatted(0, 0, 0);
+        try (var engine = factory(SCOPE, true); var inspector = RedisClient.create(valkey.uri());
+             var connection = inspector.connect(); var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var entry = engine.executeLogicalQueryUseCase();
+            var keys = warm(engine, first, 0, 2);
+            var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) engine.warmCacheUseCase();
+            var hashing = new com.cascada.cache.domain.services.hashing.QueryHashGenerator();
+            var hash = hashing.generateQueryHash(canonicalize(first), 300);
+            var expected = oracle.execute(physical(first));
+            tracked.calls.clear();
+            for (int i = 1; i <= 100; i++) {
+                var candidate = canonicalize(template.formatted(i, i, i));
+                assertThat(hashing.generateQueryHash(candidate, 300)).isEqualTo(hash);
+                assertThat(warmer.warmSinglePattern(hash, candidate, 0, 172799, false).bucketsWarmed()).isZero();
+            }
+            var readers = java.util.stream.IntStream.rangeClosed(1, 55).mapToObj(i ->
+                    workers.submit(() -> {
+                        var sql = template.formatted(i, i, i);
+                        var actual = entry.query(sql);
+                        assertThat(actual.exactCubeTrace().route()).isEqualTo("same-query-cache");
+                        assertSameFrame(expected.project(expected.columnNames(), List.of("r" + i, "a" + i)),
+                                actual.frame(), true, sql);
+                        return actual.servedThroughCache();
+                    })).toList();
+            for (var reader : readers) assertThat(reader.get()).isTrue();
+            assertThat(connection.sync().keys("QC:V4:B*")).containsExactlyInAnyOrderElementsOf(keys);
+            assertThat(tracked.calls).isEmpty();
+            String qualified = "SELECT f.region AS place, AVG(f.amount) AS average_price FROM fact_data f "
+                    + "WHERE f.ts>=0 AND f.ts<172800 GROUP BY f.region ORDER BY place NULLS LAST";
+            check(qualified, true, entry.query(qualified), "same-query-cache");
+            assertThat(tracked.calls).isEmpty();
+            String reverse = template.formatted(3, 3, 3).replace("NULLS LAST", "DESC NULLS FIRST LIMIT 3");
+            check(reverse, true, entry.query(reverse), "same-query-cache");
+        }
+    }
+
+    @Test void mixedMeasuresAndAliasesUseEveryCompatibleDayAndScanOnlyHoles() {
+        String base = " FROM fact_data WHERE ts>=0 AND ts<432000 GROUP BY region";
+        String query = "SELECT region AS area, SUM(amount) AS total" + base + " ORDER BY area";
+        try (var engine = factory(SCOPE, true)) {
+            var entry = engine.executeLogicalQueryUseCase();
+            var cold = entry.query(query);
+            check(query, true, cold, "existing");
+            assertThat(cold.servedThroughCache()).isFalse();
+            var own = warm(engine, "SELECT region, SUM(amount) AS revenue" + base, 0, 1);
+            var wider = warm(engine, "SELECT region AS city, device AS kind, AVG(amount) AS price"
+                    + base + ", device", 1, 3);
+            var paired = warm(engine, "SELECT region, device, SUM(amount) AS s, COUNT(amount) AS n"
+                    + base + ", device", 4, 5);
+            tracked.calls.clear();
+            var mixed = entry.query(query);
+            check(query, true, mixed, "exact-cube");
+            assertThat(mixed.exactCubeTrace().fragments()).extracting(ExactCubeFragment::bucketKey)
+                    .containsExactlyInAnyOrder(own.getFirst(), wider.getFirst(), wider.getLast(), paired.getFirst());
+            assertThat(mixed.exactCubeTrace().residualSql()).singleElement().asString()
+                    .contains("259200", "345600");
+            assertThat(tracked.calls).hasSize(1);
+            warm(engine, "SELECT region, SUM(amount) AS revenue" + base, 3, 4);
+            tracked.calls.clear();
+            String average = "SELECT region, AVG(amount) AS answer" + base;
+            var combined = entry.query(average);
+            check(average, false, combined, "exact-cube");
+            assertThat(combined.exactCubeTrace().fragments()).hasSize(5);
+            assertThat(tracked.calls).isEmpty();
+            var incompatible = query.replace("ts>=0", "device='x' AND ts>=0");
+            var narrowed = entry.query(incompatible);
+            check(incompatible, true, narrowed, "exact-cube");
+            assertThat(narrowed.exactCubeTrace().fragments()).extracting(ExactCubeFragment::bucketKey)
+                    .containsExactlyInAnyOrder(wider.getFirst(), wider.getLast(), paired.getFirst());
+            assertThat(narrowed.exactCubeTrace().residualSql()).hasSize(2);
+        }
+    }
+
+    @Test void countOnlyStateCannotSupplySumOrAverage() {
+        try (var engine = factory(SCOPE, true)) {
+            var entry = engine.executeLogicalQueryUseCase();
+            warm(engine, aggregate("COUNT", "region, device", 0, 2, ""), 0, 2);
+            for (var operation : List.of("COUNT", "SUM", "AVG")) {
+                String sql = aggregate(operation, "region", 0, 2, "");
+                var actual = entry.query(sql);
+                boolean supported = operation.equals("COUNT");
+                check(sql, false, actual, supported ? "exact-cube" : "existing");
+                assertThat(actual.servedThroughCache()).as(sql).isEqualTo(supported);
+            }
+        }
+    }
+
+    @Test void wholeWindowReuseDistinguishesPhysicalKeysFromMisleadingLabels() {
+        String base = " FROM fact_data WHERE ts >= 0 AND ts < 172800";
+        String producer = "SELECT device AS region, SUM(amount) AS sales" + base + " GROUP BY device";
+        String renamed = "SELECT device AS kind, SUM(amount) AS money" + base + " GROUP BY device";
+        String wrongKey = "SELECT device AS region, SUM(amount) AS sales" + base
+                + " AND region = 'x' GROUP BY device";
+        String onKey = "SELECT device AS category, SUM(amount) AS volume" + base
+                + " AND device = 'x' GROUP BY device";
+        try (var engine = factory(SCOPE, false)) {
+            var entry = engine.executeLogicalQueryUseCase();
+            check(producer, false, entry.query(producer), null);
+            tracked.calls.clear();
+            for (String sql : List.of(renamed, onKey)) {
+                var result = entry.query(sql);
+                check(sql, false, result, null);
+                assertThat(result.servedThroughCache()).as(sql).isTrue();
+            }
+            assertThat(tracked.calls).isEmpty();
+            var result = entry.query(wrongKey);
+            check(wrongKey, false, result, null);
+            assertThat(result.servedThroughCache()).isFalse();
+            assertThat(tracked.calls).containsExactly(translated(wrongKey));
+        }
+    }
+
+    @Test void wholeWindowRollupProjectsTheRequestedOrderAndLabels() {
+        String base = " FROM fact_data WHERE ts >= 0 AND ts < 172800";
+        String producer = "SELECT device AS kind, region AS city, SUM(amount) AS revenue" + base
+                + " GROUP BY device, region";
+        String consumer = "SELECT SUM(amount) AS total, region AS place" + base + " GROUP BY region";
+        try (var engine = factory(SCOPE, false)) {
+            var entry = engine.executeLogicalQueryUseCase();
+            check(producer, false, entry.query(producer), null);
+            tracked.calls.clear();
+            var actual = entry.query(consumer);
+            check(consumer, false, actual, null);
+            assertThat(actual.servedThroughCache()).isTrue();
+            assertThat(tracked.calls).isEmpty();
+        }
     }
 
     @Test void qualifiesThreeHundredDistinctSqlOperatorCompositions() {
@@ -596,7 +864,7 @@ class ExactCubeDifferentialIntegrationTest {
                 @Override
                 public boolean storeBucket(String key, ResultFrame frame, Duration ttl, String generation,
                         CubePopulation population,
-                        CubeInterval interval, List<String> grain, String averageAlias, String certificate) {
+                        CubeInterval interval, List<String> grain, CubeColumns columns, String certificate) {
                     throw new AssertionError("The query route must not publish buckets");
                 }
             };
@@ -1283,6 +1551,10 @@ class ExactCubeDifferentialIntegrationTest {
 
         TrackingExecutor(SparkDeltaQueryExecutor spark) {
             this.spark = spark;
+        }
+
+        @Override public Optional<CompositeArithmetic> compositeArithmetic(String ingredientSql) {
+            return spark.compositeArithmetic(ingredientSql);
         }
 
         @Override public Optional<ExactCubeSource> currentSource(String path, String scope) {

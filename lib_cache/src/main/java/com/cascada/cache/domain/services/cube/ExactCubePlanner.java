@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,14 +40,14 @@ public final class ExactCubePlanner {
         // Equal measure sets over the same interval can use the cheapest verified fragment.
         // Keep distinct measure sets so a shared read is still available to the optimizer.
         var fragmentsByStart = new HashMap<Long, Map<CubeInterval, Map<Set<CubeMeasure>, ExactCubeFragment>>>();
-        boolean canShareEveryRead = requiredMeasures.size() == 2;
+        var standalone = EnumSet.noneOf(CubeMeasure.class);
         for (var fragment : candidates) {
             QueryCancellation.requireCurrentActive();
             if (!ExactCubePlanChecker.compatible(query, population, fragment, bucketSeconds)
                     || Collections.disjoint(fragment.measures(), query.measures())) {
                 continue;
             }
-            canShareEveryRead &= fragment.measures().containsAll(query.measures());
+            if (fragment.measures().size() == 1) standalone.addAll(fragment.measures());
             var interval = fragment.interval();
             intervalBoundaries.add(interval.start());
             intervalBoundaries.add(interval.end());
@@ -60,9 +61,13 @@ public final class ExactCubePlanner {
             return Optional.empty();
         }
 
-        boolean needsTwoCovers = requiredMeasures.size() == 2;
+        // If either measure is only available in shared reads, its cheapest
+        // cover supplies the other measure at no additional cost.
+        if (requiredMeasures.size() == 1 || !standalone.containsAll(requiredMeasures)) {
+            return sharedCover(query, population, bucketSeconds, requiredMeasures, intervalBoundaries, fragmentsByStart);
+        }
         long start = query.interval().start();
-        var initial = new CubeCoverStep(new CubeCoverPosition(start, needsTwoCovers ? start : end), null, null, 0);
+        var initial = new CubeCoverStep(new CubeCoverPosition(start, start), null, null, 0);
         var cheapestStepByPosition = new HashMap<CubeCoverPosition, CubeCoverStep>();
         var queue = new PriorityQueue<>(Comparator.comparingDouble(CubeCoverStep::cost));
         cheapestStepByPosition.put(initial.position(), initial);
@@ -85,7 +90,7 @@ public final class ExactCubePlanner {
             long earlierCursor = Math.min(firstCursor, secondCursor);
             for (var group : fragmentsByStart.getOrDefault(earlierCursor, Map.of()).values()) {
                 for (var fragment : group.values()) {
-                    advance(step, new CubeCoverEdge(fragment.interval(), fragment), requiredMeasures, canShareEveryRead,
+                    advance(step, new CubeCoverEdge(fragment.interval(), fragment), requiredMeasures,
                             fragmentCost(fragment), directCost, cheapestStepByPosition, queue);
                 }
             }
@@ -95,15 +100,64 @@ public final class ExactCubePlanner {
                 if (step.cost() + cost >= directCost) {
                     break;
                 }
-                advance(step, new CubeCoverEdge(interval, null), requiredMeasures, canShareEveryRead,
+                advance(step, new CubeCoverEdge(interval, null), requiredMeasures,
                         cost, directCost, cheapestStepByPosition, queue);
             }
         }
         return Optional.empty();
     }
 
+    /**
+     * Every scan costs one submission plus its width. Extending two scans to the
+     * same later endpoint adds the same cost to both, so only the best origin
+     * needs to survive. Keep every candidate read, including overlapping spans.
+     */
+    private static Optional<ExactCubePlan> sharedCover(
+            ExactCubeQuery query, CubePopulation population, long bucketSeconds,
+            List<CubeMeasure> required, TreeSet<Long> boundaries,
+            Map<Long, Map<CubeInterval, Map<Set<CubeMeasure>, ExactCubeFragment>>> fragments) {
+        long start = query.interval().start();
+        var initial = new CubeCoverStep(new CubeCoverPosition(start, start), null, null, 0);
+        var arrivals = new HashMap<Long, CubeCoverStep>();
+        CubeCoverStep scanOrigin = initial;
+        boundaries.add(start);
+        for (long point : boundaries) {
+            QueryCancellation.requireCurrentActive();
+            var best = point == start ? initial : arrivals.remove(point);
+            if (point != start) {
+                long origin = scanOrigin.position().first();
+                double distance = (double) (point - origin) / bucketSeconds;
+                double scanPrice = scanOrigin.cost() + (1 + distance);
+                if (best == null || scanPrice < best.cost()) {
+                    var scan = new CubeCoverEdge(new CubeInterval(origin, point), null);
+                    best = new CubeCoverStep(new CubeCoverPosition(point, point), scanOrigin, scan, scanPrice);
+                }
+                if (best.cost() < scanOrigin.cost() + distance) scanOrigin = best;
+            }
+            if (point == query.interval().end()) {
+                if (best.cost() >= scanCost(query.interval(), bucketSeconds)) return Optional.empty();
+                var plan = materialize(best, required);
+                return ExactCubePlanChecker.valid(query, population, plan, bucketSeconds)
+                        ? Optional.of(plan) : Optional.empty();
+            }
+            for (var group : fragments.getOrDefault(point, Map.of()).values()) {
+                for (var fragment : group.values()) {
+                    if (!fragment.measures().containsAll(required)) continue;
+                    long end = fragment.interval().end();
+                    double cost = best.cost() + fragmentCost(fragment);
+                    var previous = arrivals.get(end);
+                    if (previous == null || cost < previous.cost()) {
+                        var read = new CubeCoverEdge(fragment.interval(), fragment);
+                        arrivals.put(end, new CubeCoverStep(new CubeCoverPosition(end, end), best, read, cost));
+                    }
+                }
+            }
+        }
+        throw new IllegalStateException("missing query endpoint");
+    }
+
     private static void advance(CubeCoverStep step, CubeCoverEdge edge, List<CubeMeasure> requiredMeasures,
-                                boolean canShareEveryRead, double edgeCost, double directCost,
+                                double edgeCost, double directCost,
                                 Map<CubeCoverPosition, CubeCoverStep> cheapestStepByPosition,
                                 PriorityQueue<CubeCoverStep> queue) {
         double cost = step.cost() + edgeCost;
@@ -116,16 +170,15 @@ public final class ExactCubePlanner {
         var fragment = edge.fragment();
         boolean first = position.first() == start
                 && (fragment == null || fragment.measures().contains(requiredMeasures.getFirst()));
-        boolean second = requiredMeasures.size() == 2 && position.second() == start
+        boolean second = position.second() == start
                 && (fragment == null || fragment.measures().contains(requiredMeasures.getLast()));
 
         // A shared edge can occur only when both paths are at its start. Advancing
         // the earlier path first preserves the option to share at the next meeting point.
-        // If every edge supplies both measures, mirroring either path cannot cost more than their union.
-        if (!canShareEveryRead && first) {
+        if (first) {
             offer(new CubeCoverPosition(end, position.second()), step, edge, cost, cheapestStepByPosition, queue);
         }
-        if (!canShareEveryRead && second) {
+        if (second) {
             offer(new CubeCoverPosition(position.first(), end), step, edge, cost, cheapestStepByPosition, queue);
         }
         if (first && second) {

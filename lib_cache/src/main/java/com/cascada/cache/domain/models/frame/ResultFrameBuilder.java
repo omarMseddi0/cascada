@@ -1,5 +1,6 @@
 package com.cascada.cache.domain.models.frame;
 
+import com.cascada.cache.domain.exceptions.DuplicateResultColumnException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,7 +51,7 @@ public final class ResultFrameBuilder {
             throw new IllegalStateException("schema cannot change after rows have been appended");
         }
         if (types.putIfAbsent(name, type) != null) {
-            throw new IllegalArgumentException("duplicate column '" + name + "'");
+            throw new DuplicateResultColumnException(name);
         }
         names.add(name);
         return this;

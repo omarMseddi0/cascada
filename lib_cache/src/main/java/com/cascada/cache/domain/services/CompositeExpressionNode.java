@@ -5,5 +5,6 @@ import com.cascada.cache.domain.models.frame.ResultFrame;
 
 interface CompositeExpressionNode {
     ColumnType type();
+    boolean int32();
     Number value(ResultFrame frame, int row);
 }

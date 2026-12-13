@@ -12,10 +12,17 @@ import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlSelect;
-import org.apache.calcite.sql.util.SqlShuttle;
 
 /** Reads aggregate definitions and the formulas that run after the buckets have been merged. */
 final class SelectAggregateExtractor {
+
+    private static boolean isNumericConstant(SqlNode expression) {
+        if (expression instanceof SqlCall call) {
+            return SqlTrees.ARITHMETIC.contains(call.getKind())
+                    && call.getOperandList().stream().allMatch(SelectAggregateExtractor::isNumericConstant);
+        }
+        return expression instanceof org.apache.calcite.sql.SqlNumericLiteral;
+    }
 
     SelectAggregates extract(SqlSelect select) {
         List<SqlBasicCall> calls = new ArrayList<>();
@@ -29,6 +36,11 @@ final class SelectAggregateExtractor {
             List<SqlBasicCall> ingredients = new ArrayList<>();
             collectAggregateCalls(expression, ingredients);
             if (ingredients.isEmpty()) {
+                // Every bucket carries the same Spark-evaluated constant. Combining it
+                // idempotently also preserves nulls and the original numeric type.
+                if (expression != item && isNumericConstant(expression)) {
+                    combineFunctions.put(SqlTrees.outputName(item), AggregateFunction.MAXIMUM);
+                }
                 continue;
             }
             calls.addAll(ingredients);
@@ -42,12 +54,12 @@ final class SelectAggregateExtractor {
                 AggregateFunction.fromSqlName(ingredients.getFirst().getOperator().getName())
                         .ifPresent(function -> combineFunctions.put(outputColumn, function));
             } else if (alias != null) {
-                SqlNode formula = replaceAggregatesWithIngredientNames(expression);
+                SqlNode formula = replaceAggregatesWithIngredientNames(select, expression);
                 compositeAliases.put(alias, CalciteSql.unparse(formula));
                 formulas.put(alias, CompositeFormulaCompiler.compile(formula));
                 for (SqlBasicCall ingredient : ingredients) {
                     String ingredientSql = CalciteSql.unparse(ingredient);
-                    String name = CompositeIngredientNames.alias(ingredientSql);
+                    String name = CompositeIngredientNames.alias(select, ingredient);
                     combineFunctions.put(name, AggregateFunction.fromSqlName(ingredient.getOperator().getName()).orElse(null));
                     specifications.add(ingredientSql + " AS " + name);
                 }
@@ -76,12 +88,12 @@ final class SelectAggregateExtractor {
         }
     }
 
-    private SqlNode replaceAggregatesWithIngredientNames(SqlNode expression) {
-        return expression.accept(new SqlShuttle() {
+    private SqlNode replaceAggregatesWithIngredientNames(SqlSelect select, SqlNode expression) {
+        return expression.accept(new ExpressionShuttle() {
             @Override
             public SqlNode visit(SqlCall call) {
                 if (call instanceof SqlBasicCall aggregate && SqlTrees.isAggregateCall(aggregate)) {
-                    String name = CompositeIngredientNames.alias(CalciteSql.unparse(aggregate));
+                    String name = CompositeIngredientNames.alias(select, aggregate);
                     return new SqlIdentifier(name, call.getParserPosition());
                 }
                 return super.visit(call);

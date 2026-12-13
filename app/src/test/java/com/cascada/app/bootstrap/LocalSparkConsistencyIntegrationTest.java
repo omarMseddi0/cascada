@@ -161,7 +161,7 @@ class LocalSparkConsistencyIntegrationTest {
             for (long start : starts) {
                 var partial = direct.execute(rewriter.buildStorageQuery(canonical.physicalSql(),
                         new GapPlan(Optional.empty(), List.of(start), Optional.empty()), 300));
-                cache.store(CacheKeyFactory.buildBucketKey(hash, start, DAY), partial, java.time.Duration.ofDays(1));
+                cache.store(CacheKeyFactory.buildBucketKey(hash, start, DAY), canonical.bucketLayout().store(partial), java.time.Duration.ofDays(1));
                 coverage.markCached(hash, DAY, start);
             }
         }
@@ -432,15 +432,15 @@ class LocalSparkConsistencyIntegrationTest {
                     + "FROM events WHERE ts >= " + BASE + " AND ts <= " + END
                     + " GROUP BY FLOOR(ts/300)*300, region ORDER BY ts, region";
             var stored = canonicalizer.canonicalize(storedSql);
-            var m = stored.metadata();
-            var metadata = new com.cascada.cache.domain.models.query.QueryMetadata(true, m.stalenessToleranceMillis(),
-                    m.originalAggregates(), m.compositeAliases(), Optional.of(step), false, m.aggregateSpecs(), m.measureAggregates());
-            var request = new CanonicalQueryObject(stored.hashComponents(), stored.timeRange(), stored.postProcessing(),
-                    metadata, storedSql, stored.sourceSignature(), stored.projectionSignature(), stored.logicSignature());
+            String truth = storedSql.replace("/300", "/" + step).replace("*300", "*" + step);
+            var request = canonicalizer.canonicalize(truth);
+            var hash = hashing.generateQueryHash(request, 300);
+            assertThat(hash).isEqualTo(hashing.generateQueryHash(stored, 300));
             Harness h = new Harness(false);
             h.seed(storedSql, List.of(BASE, BASE + 2 * DAY, BASE + 4 * DAY));
-            var result = h.engine.execute(request, hashing.generateQueryHash(request, 300));
-            String truth = storedSql.replace("/300", "/" + step).replace("*300", "*" + step);
+            var mixed = h.engine.executeResult(request, hash, null);
+            assertThat(mixed.servedThroughCache()).isTrue();
+            var result = mixed.frame();
             same(result, direct.execute(truth), truth, "fixed-step-resample");
             assertThat(h.executed).hasSize(1);
             System.out.println("CONSISTENCY_PASS fixed-step-resample " + step);
@@ -462,11 +462,21 @@ class LocalSparkConsistencyIntegrationTest {
                 + " AND ts <= " + END + " GROUP BY region";
         h.service.query(sql);
         spark.sql("SELECT ts, region, amount + 17 AS amount FROM events").createOrReplaceTempView("other_events");
+        String renamed = sql.replace("AS total", "AS renamed");
+        h.executed.clear();
+        var reused = h.service.query(renamed);
+        same(reused.frame(), direct.execute(renamed), renamed, "cube-renamed-projection");
+        assertThat(reused.servedThroughCache()).isTrue();
+        assertThat(h.executed).isEmpty();
+
         for (String changed : List.of(sql.replace("events", "other_events"),
-                sql.replace("AS total", "AS renamed"), sql.replace(Long.toString(END), Long.toString(END - 777)))) {
+                sql.replace(Long.toString(END), Long.toString(END - 777)),
+                sql.replace("SUM(amount)", "MAX(amount)"))) {
             h.executed.clear();
-            same(h.service.query(changed).frame(), direct.execute(changed), changed, "cube-identity-boundary");
-            assertThat(h.executed).hasSize(1);
+            var distinct = h.service.query(changed);
+            same(distinct.frame(), direct.execute(changed), changed, "cube-identity-boundary");
+            assertThat(distinct.servedThroughCache()).as(changed).isFalse();
+            assertThat(h.executed).as(changed).containsExactly(changed);
         }
         System.out.println("CONSISTENCY_PASS cube-source-window-alias-boundaries");
     }

@@ -25,6 +25,10 @@ public final class IncrementalFrameMerge {
         this.query = query;
     }
 
+    void addCached(ResultFrame frame) {
+        add(query.bucketLayout().restore(frame));
+    }
+
     /** Deferred merge errors preserve authoritative fallback after the original fetch/query phases. */
     public void add(ResultFrame frame) {
         if (mergeFailure != null) {

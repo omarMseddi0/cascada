@@ -9,7 +9,6 @@ import com.cascada.cache.domain.models.cube.ExactCubeFragment;
 import com.cascada.cache.domain.models.cube.ExactCubeQuery;
 import com.cascada.cache.domain.models.cube.ExactCubeSource;
 import com.cascada.cache.domain.models.frame.ResultFrame;
-import com.cascada.cache.domain.models.merge.AverageIngredients;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
 import com.cascada.cache.domain.models.query.ExactCubePlan;
 import com.cascada.cache.domain.models.query.ExactCubeTrace;
@@ -120,7 +119,7 @@ public final class ExactCubeExecution {
                     store.candidates(population, query.interval(), query.grain(), query.measures()));
             if (ExactCubePlanChecker.mayNarrow(query, population)) {
                 var grain = new LinkedHashSet<>(query.grain());
-                grain.addAll(query.predicateTypes().keySet());
+                query.keyFilters().forEach(filter -> grain.add(filter.column()));
                 candidates.addAll(store.candidates(ExactCubePlanChecker.unfiltered(population), query.interval(),
                         List.copyOf(grain), query.measures()));
             }
@@ -180,13 +179,11 @@ public final class ExactCubeExecution {
             if (frame.rowCount() != fragment.rows()) {
                 throw new IllegalStateException("bucket row count mismatch");
             }
-            String alias = fragment.averageAlias();
             var columns = new EnumMap<CubeMeasure, String>(CubeMeasure.class);
             for (CubeMeasure measure : measuresByBucket.get(fragment)) {
-                columns.put(measure, measure == CubeMeasure.SUM
-                        ? AverageIngredients.sumColumn(alias) : AverageIngredients.countColumn(alias));
+                columns.put(measure, fragment.columns().column(measure));
             }
-            state.add(frame, fragment.grain(), fragment.grain(), AverageIngredients.countColumn(alias), columns,
+            state.add(frame, fragment.grain(), fragment.grain(), fragment.columns().count(), columns,
                     fragment.population().equals(population) ? List.of() : query.keyFilters());
         });
         if (reads.size() != fragments.size()) {

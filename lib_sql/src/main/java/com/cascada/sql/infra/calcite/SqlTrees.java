@@ -37,9 +37,26 @@ final class SqlTrees {
         return node != null && SET_OPERATIONS.contains(node.getKind());
     }
 
+    static boolean anyNode(SqlNode root, Predicate<SqlNode> matches) {
+        if (root == null) return false;
+        var pending = new java.util.ArrayDeque<SqlNode>();
+        pending.push(root);
+        while (!pending.isEmpty()) {
+            SqlNode node = pending.pop();
+            if (matches.test(node)) return true;
+            List<SqlNode> children;
+            if (node instanceof SqlCall call) children = call.getOperandList();
+            else if (node instanceof SqlNodeList list) children = list;
+            else continue;
+            for (int i = children.size() - 1; i >= 0; i--) {
+                if (children.get(i) != null) pending.push(children.get(i));
+            }
+        }
+        return false;
+    }
+
     static boolean containsAggregate(SqlNode node) {
-        return isAggregateCall(node)
-                || node instanceof SqlCall call && call.getOperandList().stream().anyMatch(SqlTrees::containsAggregate);
+        return anyNode(node, SqlTrees::isAggregateCall);
     }
 
     /** {@code SUM}, {@code COUNT}, {@code AVG}, {@code MIN} or {@code MAX}, with or without DISTINCT. */

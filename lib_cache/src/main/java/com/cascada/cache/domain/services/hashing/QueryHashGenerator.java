@@ -31,7 +31,7 @@ import java.util.TreeMap;
  */
 public final class QueryHashGenerator {
 
-    /** Version 3 excludes entries whose gap queries may have dropped fractional or negated predicates. */
+    /** Stable layouts use a separate bucket_projection field to isolate earlier alias-bound payloads. */
     private static final int CANONICAL_SEMANTICS_VERSION = 4;
 
     /** Builds the logic hash for a canonical object using the platform default fixed step. */
@@ -47,19 +47,25 @@ public final class QueryHashGenerator {
 
     /** Exposed for tests and diagnostics: the exact string that is hashed. */
     public String buildCanonicalString(CanonicalQueryObject canonicalObject, int step) {
-        HashComponents components = canonicalObject.hashComponents();
 
         Map<String, Object> hashDna = new TreeMap<>();
         hashDna.put("canonical_semantics_version", CANONICAL_SEMANTICS_VERSION);
+        var layout = canonicalObject.bucketLayout();
+        boolean stableLabels = !layout.projections().isEmpty();
+        HashComponents components = stableLabels ? layout.identity() : canonicalObject.hashComponents();
         hashDna.put("group_by", sortedCopy(components.groupBy()));
         hashDna.put("aggregates", sortedCopy(components.aggregates()));
         hashDna.put("filters", sortedCopy(components.filters()));
         hashDna.put("step", step);
         hashDna.put("source_signature", sortedCopy(canonicalObject.sourceSignature()));
-        hashDna.put("projection_signature", canonicalObject.projectionSignature());
+        if (stableLabels) {
+            hashDna.put("bucket_projection", layout.projections());
+        } else {
+            hashDna.put("projection_signature", canonicalObject.projectionSignature());
+        }
 
         Map<String, String> compositeAliases = canonicalObject.metadata().compositeAliases();
-        if (!compositeAliases.isEmpty()) {
+        if (!stableLabels && !compositeAliases.isEmpty()) {
             hashDna.put("composite_aliases", new TreeMap<>(compositeAliases));
         }
 

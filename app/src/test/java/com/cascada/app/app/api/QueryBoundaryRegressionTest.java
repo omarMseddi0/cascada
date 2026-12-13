@@ -29,6 +29,21 @@ class QueryBoundaryRegressionTest {
         return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).timeout(Duration.ofSeconds(5))
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
     }
+    @Test void unrepresentableFramesAreClientErrorsWithNoSchemaDetails() throws Exception {
+        var client = HttpClient.newHttpClient();
+        for (RuntimeException failure : java.util.List.of(
+                new com.cascada.cache.domain.exceptions.DuplicateResultColumnException("private_name"),
+                new com.cascada.cache.domain.exceptions.UnsupportedResultTypeException("private_type"))) {
+            try (var server = new QueryHttpServer(0, sql -> { throw failure; })) {
+                server.start();
+                var reply = client.send(request(server.port(), "/query", "{\"sql\":\"SELECT 1\"}"),
+                        HttpResponse.BodyHandlers.ofString());
+                assertThat(reply.statusCode()).isEqualTo(422);
+                assertThat(reply.body()).contains("UNSUPPORTED_QUERY").doesNotContain("private_");
+            }
+        }
+    }
+
     @Test void infrastructureAndUnsupportedQueriesHaveDifferentStatuses() throws Exception {
         var client = HttpClient.newHttpClient();
         try (var server = new QueryHttpServer(0, sql -> { throw new ConfigurationException("private file path", new java.io.IOException()); })) {

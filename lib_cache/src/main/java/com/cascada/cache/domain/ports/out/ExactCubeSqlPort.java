@@ -1,10 +1,10 @@
 package com.cascada.cache.domain.ports.out;
 
-import com.cascada.cache.domain.models.cube.ExactCubeQuery;
 import com.cascada.cache.domain.models.cube.CubeInterval;
 import com.cascada.cache.domain.models.cube.CubeMeasure;
-import java.util.Set;
+import com.cascada.cache.domain.models.cube.ExactCubeQuery;
 import java.util.Optional;
+import java.util.Set;
 
 public interface ExactCubeSqlPort {
     Optional<ExactCubeQuery> recognize(String physicalSql);
@@ -13,6 +13,9 @@ public interface ExactCubeSqlPort {
     default Optional<String> ordinarySource(String physicalSql) {
         return Optional.empty();
     }
+
+    /** Append proof of the non-null population to an eligible SUM-only bucket. */
+    String withSupportCount(String bucketSql, String input);
 
     String stateStatement(ExactCubeQuery query, CubeInterval range, Set<CubeMeasure> measures);
 }

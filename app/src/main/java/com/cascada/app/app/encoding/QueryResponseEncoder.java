@@ -69,7 +69,7 @@ public final class QueryResponseEncoder {
                         .as(LogicalTypeAnnotation.stringType()).named(name);
                 case DECIMAL -> {
                     int scale = 0;
-                    int integerDigits = 1;
+                    int integerDigits = 0;
                     for (int row = 0; row < frame.rowCount(); row++) {
                         if ((row & 1023) == 0) {
                             QueryCancellation.requireCurrentActive();
@@ -82,7 +82,7 @@ public final class QueryResponseEncoder {
                     }
                     scales[column] = scale;
                     schema.optional(PrimitiveType.PrimitiveTypeName.BINARY)
-                            .as(LogicalTypeAnnotation.decimalType(scale, integerDigits + scale)).named(name);
+                            .as(LogicalTypeAnnotation.decimalType(scale, Math.max(1, integerDigits + scale))).named(name);
                 }
             }
         }

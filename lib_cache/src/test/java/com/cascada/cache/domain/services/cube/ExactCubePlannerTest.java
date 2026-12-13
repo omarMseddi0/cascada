@@ -27,6 +27,34 @@ final class ExactCubePlannerTest {
                     Map.of("region", CubeColumnType.STRING, "device", CubeColumnType.LONG), true), "ts", "", "amount");
     private static final CubeInterval WINDOW = new CubeInterval(0, 9);
 
+    @Test void isolatedIslandDoesNotSplitAScanWhenTwoJobsCostMore() {
+        var grain = List.of("region");
+        var both = Set.of(SUM, COUNT);
+        var query = query(both, grain, new CubeInterval(0, 4));
+        var island = fragment("island", 1, 2, grain, both, 10);
+        var last = fragment("last", 3, 4, grain, both, 10);
+        var plan = ExactCubePlanner.select(query, POPULATION, List.of(island, last), 1).orElseThrow();
+        assertThat(plan.covers().get(SUM)).containsExactly(
+                new CubeCoverEdge(new CubeInterval(0, 3), null), new CubeCoverEdge(last.interval(), last));
+        assertThat(plan.covers().get(COUNT)).isEqualTo(plan.covers().get(SUM));
+    }
+
+    @Test void mixedCatalogCanBridgeManyHolesWithoutLosingMeasureCoverage() {
+        var grain = List.of("region");
+        var both = Set.of(SUM, COUNT);
+        var query = query(both, grain, new CubeInterval(0, 2048));
+        var candidates = new ArrayList<ExactCubeFragment>();
+        for (int day = 0; day < 2048; day++) {
+            candidates.add(fragment("count-" + day, day, day + 1, grain, Set.of(COUNT), 1));
+            if (day % 4 != 1) candidates.add(fragment("pair-" + day, day, day + 1, grain, both, 20));
+        }
+        Collections.shuffle(candidates, new Random(883));
+        var plan = ExactCubePlanner.select(query, POPULATION, candidates, 1).orElseThrow();
+        assertThat(ExactCubePlanChecker.valid(query, POPULATION, plan, 1)).isTrue();
+        assertThat(plan.covers().get(SUM)).isEqualTo(plan.covers().get(COUNT));
+        assertThat(plan.covers().get(SUM)).filteredOn(edge -> edge.fragment() == null).hasSize(512);
+    }
+
     @Test void independentCoverageAndSharedReadPricing() {
         var sum = fragment("sum", 0, 6, List.of("region", "device"), Set.of(SUM), 80);
         var count = fragment("count", 0, 9, List.of("region"), Set.of(COUNT), 20);

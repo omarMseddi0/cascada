@@ -1,16 +1,17 @@
 package com.cascada.app.infra.execution;
 
 import com.cascada.cache.domain.models.cube.CubeColumnType;
-import com.cascada.cache.domain.ports.out.QueryExecutorPort;
-import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
-import com.cascada.cache.domain.models.cube.ExactCubeSource;
 import com.cascada.cache.domain.models.cube.CubeInterval;
+import com.cascada.cache.domain.models.cube.ExactCubeSource;
+import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.query.BucketSourceBinding;
+import com.cascada.cache.domain.models.query.CompositeArithmetic;
+import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
+import com.cascada.cache.domain.ports.out.QueryExecutorPort;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import com.cascada.cache.domain.models.frame.ResultFrame;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Supplier;
 
@@ -24,6 +25,16 @@ public final class LazyQueryExecutor implements LatestQueryExecutorPort, AutoClo
 
     public LazyQueryExecutor(Supplier<? extends QueryExecutorPort> factory) {
         this.factory = Objects.requireNonNull(factory);
+    }
+
+    @Override
+    public Optional<CompositeArithmetic> compositeArithmetic(String ingredientSql) {
+        lifecycle.readLock().lock();
+        try {
+            return initializedExecutor().compositeArithmetic(ingredientSql);
+        } finally {
+            lifecycle.readLock().unlock();
+        }
     }
 
     @Override

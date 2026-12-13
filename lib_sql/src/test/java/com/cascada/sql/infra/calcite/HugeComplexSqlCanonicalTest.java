@@ -41,6 +41,26 @@ class HugeComplexSqlCanonicalTest {
             """;
 
     @Test
+    void preservesLeftAssociativeChainsAndRightParentheses() {
+        String sql = "SELECT SUM(amount)" + "+1".repeat(2000)
+                + " AS result FROM events WHERE ts>=0 AND ts<172800 AND ("
+                + "amount=0 OR ".repeat(2000) + "amount=1) ORDER BY result";
+        var catalog = new com.cascada.sql.infra.configs.TableCatalog().register(
+                com.cascada.sql.infra.configs.models.RegisteredTable.of("events", "/events", java.util.Map.of("ts", "ts"), "ts"));
+        var translated = new LogicalToPhysicalSqlTranslator(300, catalog).translateToPhysicalSql(sql);
+        var canonical = factory.canonicalize(translated);
+        assertThat(canonical.metadata().compositeFormulas()).containsKey("result");
+        assertThat(canonical.hashComponents().filters()).hasSize(1);
+        assertThat(new ExactCubeSqlAdapter(java.util.Set.of("/events"), "ts").recognize(translated)).isEmpty();
+        for (String expression : java.util.List.of("a - b + c - (d + e)", "a * b / c * (d / e)",
+                "(a + b - c) * (d - e)", "a OR b OR c AND (d OR e)")) {
+            String rendered = CalciteSql.unparse(CalciteSql.parseExpression(expression));
+            assertThat(CalciteSql.parseExpression(rendered).equalsDeep(CalciteSql.parseExpression(expression),
+                    org.apache.calcite.util.Litmus.IGNORE)).as(rendered).isTrue();
+        }
+    }
+
+    @Test
     void extractsTheFullGroupBySet() {
         CanonicalQueryObject canonical = factory.extractCanonicalObjectFromSql(HUGE_TIME_SERIES);
         assertThat(canonical.hashComponents().groupBy())

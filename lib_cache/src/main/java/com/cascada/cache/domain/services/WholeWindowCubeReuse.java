@@ -41,13 +41,13 @@ final class WholeWindowCubeReuse {
             QueryCancellation.rethrowIfCancelled(unavailable);
             return Optional.empty();
         }
-        return revision.map(value -> new CubeWindowObservation(query.timeRange(), CubeShapeCatalog.shapeOf(query), value));
+        return revision.map(value -> new CubeWindowObservation(query.timeRange(), CubeShapeCatalog.shapeOf(query), value, query.bucketLayout()));
     }
 
     Optional<ResultFrame> findAnswer(CubeWindowObservation observation) {
         try {
             var answer = catalog.orElseThrow().tryAnswer(observation.window(), observation.shape(), observation.revision());
-            if (answer.isPresent() && isCurrent(observation)) return answer;
+            if (answer.isPresent() && isCurrent(observation)) return answer.map(observation.layout()::restore);
         } catch (RuntimeException unavailable) {
             QueryCancellation.rethrowIfCancelled(unavailable);
         }
@@ -61,7 +61,8 @@ final class WholeWindowCubeReuse {
                     : cache.remainingTimeToLive(dependencies);
             if (!dependencies.isEmpty() && timeToLive.isEmpty()) return;
             if (isCurrent(observation)) {
-                catalog.orElseThrow().register(observation.window(), observation.shape(), answer, observation.revision(), timeToLive);
+                catalog.orElseThrow().register(observation.window(), observation.shape(),
+                        observation.layout().store(answer), observation.revision(), timeToLive);
             }
         } catch (RuntimeException unavailable) {
             QueryCancellation.rethrowIfCancelled(unavailable);

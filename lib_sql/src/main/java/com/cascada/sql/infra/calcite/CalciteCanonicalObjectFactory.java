@@ -1,21 +1,23 @@
 package com.cascada.sql.infra.calcite;
 
-import com.cascada.sql.infra.models.calcite.query.ParsedSqlQuery;
-import com.cascada.sql.infra.models.calcite.aggregate.SelectAggregates;
-import com.cascada.sql.infra.models.calcite.aggregate.NormalizedAggregates;
-import com.cascada.sql.infra.models.calcite.time.CanonicalTimeSeriesShape;
-import com.cascada.sql.infra.models.calcite.time.CanonicalTimeRangeExtraction;
-import com.cascada.cache.domain.ports.out.SqlCanonicalizerPort;
 import com.cascada.cache.domain.models.hashing.HashComponents;
 import com.cascada.cache.domain.models.merge.AverageIngredients;
+import com.cascada.cache.domain.models.query.BucketLayout;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
 import com.cascada.cache.domain.models.query.OrderByClause;
 import com.cascada.cache.domain.models.query.PostProcessing;
 import com.cascada.cache.domain.models.query.QueryMetadata;
 import com.cascada.cache.domain.models.time.CacheTimeConstants;
+import com.cascada.cache.domain.ports.out.SqlCanonicalizerPort;
 import com.cascada.sql.infra.configs.models.TimeDimensionMap;
 import com.cascada.sql.infra.exceptions.UnsupportedSqlException;
+import com.cascada.sql.infra.models.calcite.aggregate.NormalizedAggregates;
+import com.cascada.sql.infra.models.calcite.aggregate.SelectAggregates;
+import com.cascada.sql.infra.models.calcite.query.ParsedSqlQuery;
+import com.cascada.sql.infra.models.calcite.time.CanonicalTimeRangeExtraction;
+import com.cascada.sql.infra.models.calcite.time.CanonicalTimeSeriesShape;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -143,6 +145,9 @@ public final class CalciteCanonicalObjectFactory implements SqlCanonicalizerPort
 
         return CanonicalQueryObject.builder()
                 .hashComponents(hashComponents)
+                .bucketLayout(logicSignature.isEmpty() ? BucketLayoutCompiler.compile(
+                        select, groupBy, hashComponents, timeDimensionMap, storageStepSeconds)
+                        : BucketLayout.ORIGINAL)
                 .timeRange(timeExtraction.timeRange().orElseThrow())
                 .postProcessing(postProcessing)
                 .metadata(metadata)
@@ -192,7 +197,7 @@ public final class CalciteCanonicalObjectFactory implements SqlCanonicalizerPort
         if (orderBy.stream().anyMatch(order -> order.expression().isPresent())) {
             return false;
         }
-        Set<String> projectedGroups = new java.util.HashSet<>();
+        Set<String> projectedGroups = new HashSet<>();
         for (SqlNode item : select.getSelectList()) {
             SqlNode expression = SqlTrees.unaliased(item);
             String alias = expression == item ? null : SqlTrees.outputName(item);
@@ -231,10 +236,22 @@ public final class CalciteCanonicalObjectFactory implements SqlCanonicalizerPort
     }
 
     private boolean isMergeableMeasureExpression(SqlNode expression) {
-        if (!(expression instanceof SqlBasicCall call)) return SqlNumericLiteralValue.asLong(expression) != null;
-        if (SqlTrees.isAggregateCall(call)) return call.getFunctionQuantifier() == null && call.operandCount() == 1;
-        if (!SqlTrees.ARITHMETIC.contains(call.getKind())) return false;
-        return call.getOperandList().stream().allMatch(this::isMergeableMeasureExpression);
+        var pending = new java.util.ArrayDeque<SqlNode>();
+        pending.push(expression);
+        while (!pending.isEmpty()) {
+            SqlNode node = pending.pop();
+            if (node instanceof SqlBasicCall call) {
+                if (SqlTrees.isAggregateCall(call)) {
+                    if (call.getFunctionQuantifier() != null || call.operandCount() != 1) return false;
+                } else {
+                    if (!SqlTrees.ARITHMETIC.contains(call.getKind())) return false;
+                    pending.addAll(call.getOperandList());
+                }
+            } else if (SqlNumericLiteralValue.asLong(node) == null) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // --- parsing ---------------------------------------------------------------------------------

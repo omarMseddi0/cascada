@@ -1,11 +1,5 @@
 package com.cascada.cache.domain.services;
 
-import com.cascada.cache.domain.services.merge.AggregateFunctionResolver;
-import com.cascada.cache.domain.services.merge.IntStableSort;
-import com.cascada.cache.domain.services.merge.SparkAverage;
-import com.cascada.cache.domain.services.merge.SparkValues;
-import com.cascada.cache.domain.services.merge.TypedFrameAccumulator;
-import com.cascada.cache.domain.services.merge.TypedFrameAggregator;
 import com.cascada.cache.domain.models.frame.ColumnNames;
 import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.ResultFrame;
@@ -13,13 +7,22 @@ import com.cascada.cache.domain.models.frame.ResultFrameBuilder;
 import com.cascada.cache.domain.models.merge.AggregateFunction;
 import com.cascada.cache.domain.models.merge.AverageIngredients;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
+import com.cascada.cache.domain.models.query.CompositeArithmetic;
 import com.cascada.cache.domain.models.query.OrderByClause;
+import com.cascada.cache.domain.services.merge.AggregateFunctionResolver;
+import com.cascada.cache.domain.services.merge.IntStableSort;
+import com.cascada.cache.domain.services.merge.SparkAverage;
+import com.cascada.cache.domain.services.merge.SparkValues;
+import com.cascada.cache.domain.services.merge.TypedFrameAccumulator;
+import com.cascada.cache.domain.services.merge.TypedFrameAggregator;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.function.Function;
 import java.util.function.IntBinaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -34,6 +37,7 @@ public final class FrameMergeService {
     private final String timeColumnName;
     private final int mergeWorkerCount;
     private final Executor mergeExecutor;
+    private final Function<CanonicalQueryObject, Optional<CompositeArithmetic>> arithmetic;
 
     public FrameMergeService(int fixedStepSeconds, String timeColumnName) {
         this(fixedStepSeconds, timeColumnName, 1, Runnable::run);
@@ -41,6 +45,12 @@ public final class FrameMergeService {
 
     /** Incremental merges split their groups across {@code mergeWorkerCount} partitions run on {@code mergeExecutor}. */
     public FrameMergeService(int fixedStepSeconds, String timeColumnName, int mergeWorkerCount, Executor mergeExecutor) {
+        this(fixedStepSeconds, timeColumnName, mergeWorkerCount, mergeExecutor, query -> Optional.empty());
+    }
+
+    FrameMergeService(int fixedStepSeconds, String timeColumnName, int mergeWorkerCount, Executor mergeExecutor,
+                      Function<CanonicalQueryObject, Optional<CompositeArithmetic>> arithmetic) {
+        this.arithmetic = arithmetic;
         this.fixedStepSeconds = fixedStepSeconds;
         this.timeColumnName = timeColumnName;
         this.mergeWorkerCount = mergeWorkerCount;
@@ -110,6 +120,7 @@ public final class FrameMergeService {
         if (compositeAliases.isEmpty()) {
             return frame;
         }
+        var semantics = arithmetic.apply(canonicalObject);
         Map<String, CompositeExpressionNode> formulas = new LinkedHashMap<>();
         compositeAliases.forEach((alias, formula) -> {
             if (!frame.columnNames().contains(alias)) {
@@ -117,7 +128,7 @@ public final class FrameMergeService {
                 if (compiled == null) {
                     throw new IllegalArgumentException("missing compiled composite formula " + alias);
                 }
-                formulas.put(alias, CompositeFrameExpression.bind(compiled, frame));
+                formulas.put(alias, CompositeFrameExpression.bind(compiled, frame, semantics));
             }
         });
         if (formulas.isEmpty()) {
@@ -155,8 +166,8 @@ public final class FrameMergeService {
     private Map<String, AggregateFunction> resolvedFunctions(CanonicalQueryObject canonicalObject) {
         Map<String, AggregateFunction> functions = new LinkedHashMap<>(
                 AggregateFunctionResolver.fromAggregateSpecs(canonicalObject.metadata().aggregateSpecs()));
-        canonicalObject.metadata().measureAggregates().forEach((column, function) ->
-                functions.put(normalizedName(column), function));
+        // Original labels take precedence over normalized legacy specifications.
+        functions.putAll(canonicalObject.metadata().measureAggregates());
         for (String alias : averageAliases(canonicalObject)) {
             functions.put(normalizedName(AverageIngredients.sumColumn(alias)), AggregateFunction.SUM);
             functions.put(normalizedName(AverageIngredients.countColumn(alias)), AggregateFunction.COUNT);
@@ -179,7 +190,7 @@ public final class FrameMergeService {
         return ColumnNames.identity(column);
     }
 
-    // --- AVG reconstruction (RC4) ----------------------------------------------------------------
+    // --- AVG reconstruction ----------------------------------------------------------------------
 
     private ResultFrame reconstructAverages(ResultFrame frame, CanonicalQueryObject canonicalObject) {
         List<String> originalAggregates = canonicalObject.metadata().originalAggregates();
@@ -367,6 +378,12 @@ public final class FrameMergeService {
         for (int outputColumn = 0; outputColumn < outputColumnCount; outputColumn++) {
             int sourceColumn = sourceColumns == null ? outputColumn : sourceColumns[outputColumn];
             String name = hasProjection ? outputColumns.get(outputColumn) : frameColumns.get(sourceColumn);
+            // Spark names bare aggregates from the analyzed expression. An explicit
+            // AS alias, on the other hand, is part of the requested output schema.
+            if (hasProjection && canonicalObject.metadata().measureAggregates().containsKey(name)
+                    && canonicalObject.metadata().aggregateSpecs().contains(name)) {
+                name = frameColumns.get(sourceColumn);
+            }
             builder.column(name, frame.columnTypeAt(sourceColumn));
         }
         for (int outputRow = 0; outputRow < rowCount; outputRow++) {

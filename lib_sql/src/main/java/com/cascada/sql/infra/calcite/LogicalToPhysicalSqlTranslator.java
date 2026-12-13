@@ -1,8 +1,8 @@
 package com.cascada.sql.infra.calcite;
 
 import com.cascada.cache.domain.ports.out.LogicalSqlTranslatorPort;
-import com.cascada.sql.infra.configs.models.RegisteredTable;
 import com.cascada.sql.infra.configs.TableCatalog;
+import com.cascada.sql.infra.configs.models.RegisteredTable;
 import com.cascada.sql.infra.exceptions.UnsupportedSqlException;
 import java.util.Collections;
 import java.util.HashSet;
@@ -86,7 +86,6 @@ public final class LogicalToPhysicalSqlTranslator implements LogicalSqlTranslato
             return new ScopedLogicalSqlTranslator(catalog, logicalSql).translate(parsed);
         }
         SqlSelect select = extractSelect(parsed);
-        rejectNestedSelects(parsed, select);
 
         SqlNode from = select.getFrom();
         SqlNode tableNode = stripAlias(from);
@@ -141,7 +140,7 @@ public final class LogicalToPhysicalSqlTranslator implements LogicalSqlTranslato
 
     private SqlShuttle renamer(RegisteredTable table, Set<SqlIdentifier> aliasReferences, String qualifier,
                                boolean fromHasAlias) {
-        return new SqlShuttle() {
+        return new ExpressionShuttle() {
             @Override
             public SqlNode visit(SqlCall call) {
                 if (call.getKind() == SqlKind.AS && call instanceof SqlBasicCall asCall) {
@@ -220,26 +219,8 @@ public final class LogicalToPhysicalSqlTranslator implements LogicalSqlTranslato
         }
     }
 
-    private void rejectNestedSelects(SqlNode root, SqlSelect outerSelect) {
-        if (containsNestedSelect(root, outerSelect)) {
-            throw new UnsupportedSqlException("nested SELECT scopes are not supported by logical table translation");
-        }
-    }
-
     private boolean containsNestedSelect(SqlNode node, SqlSelect outerSelect) {
-        if (node == null) {
-            return false;
-        }
-        if (node instanceof SqlSelect select && select != outerSelect) {
-            return true;
-        }
-        if (node instanceof org.apache.calcite.sql.SqlNodeList nodeList) {
-            return nodeList.stream().anyMatch(child -> containsNestedSelect(child, outerSelect));
-        }
-        if (node instanceof SqlCall call) {
-            return call.getOperandList().stream().anyMatch(operand -> containsNestedSelect(operand, outerSelect));
-        }
-        return false;
+        return SqlTrees.anyNode(node, child -> child instanceof SqlSelect && child != outerSelect);
     }
 
     // --- time bucketing --------------------------------------------------------------------------

@@ -99,8 +99,8 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
     }
 
     @Override
-    public String stateStatement(ExactCubeQuery query, CubeInterval range, Set<CubeMeasure> measures) {
-        return ExactCubeSql.state(query, range, measures);
+    public String stateStatement(ExactCubeQuery query, List<CubeInterval> ranges, Set<CubeMeasure> measures) {
+        return ExactCubeSql.state(query, ranges, measures);
     }
 
     private ExactCubeQuery extract(String physicalSql) {

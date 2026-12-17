@@ -358,7 +358,7 @@ class ExactCubeDifferentialIntegrationTest {
             check(incompatible, true, narrowed, "exact-cube");
             assertThat(narrowed.exactCubeTrace().fragments()).extracting(ExactCubeFragment::bucketKey)
                     .containsExactlyInAnyOrder(wider.getFirst(), wider.getLast(), paired.getFirst());
-            assertThat(narrowed.exactCubeTrace().residualSql()).hasSize(2);
+            assertThat(narrowed.exactCubeTrace().residualSql()).singleElement().asString().contains(" OR ");
         }
     }
 
@@ -370,15 +370,27 @@ class ExactCubeDifferentialIntegrationTest {
             warm(engine, wider, 1, 2);
             var island = warm(engine, wider, 3, 4);
             tracked.calls.clear();
-            var answer = engine.executeLogicalQueryUseCase().query(query);
+            var cancellation = new com.cascada.cache.domain.models.cancellation.QueryCancellation();
+            var caller = Thread.currentThread();
+            var gapThread = new AtomicReference<Thread>();
+            tracked.beforeExecute.set(() -> {
+                gapThread.set(Thread.currentThread());
+                assertThat(com.cascada.cache.domain.models.cancellation.QueryExecutionScope.current())
+                        .contains(cancellation);
+            });
+            QueryResult answer;
+            try (var scope = new com.cascada.cache.domain.models.cancellation.QueryExecutionScope(cancellation)) {
+                answer = engine.executeLogicalQueryUseCase().query(query);
+            }
+            assertThat(gapThread.get()).isNotNull().isNotSameAs(caller);
             check(query, false, answer, "exact-cube");
             var trace = answer.exactCubeTrace();
             assertThat(trace.fragments()).extracting(ExactCubeFragment::bucketKey)
                     .containsExactly(own.getFirst(), island.getFirst());
-            assertThat(trace.residualSql()).hasSize(3);
+            assertThat(trace.residualSql()).singleElement().asString().contains(" OR ");
             for (int i = 0; i < 3; i++) {
                 long start = 2 * i * DAY;
-                assertThat(trace.residualSql().get(i)).contains("`ts` >= " + start, "`ts` < " + (start + DAY));
+                assertThat(trace.residualSql().getFirst()).contains("`ts` >= " + start, "`ts` < " + (start + DAY));
             }
             assertThat(tracked.calls).containsExactlyElementsOf(trace.residualSql());
         }
@@ -691,13 +703,13 @@ class ExactCubeDifferentialIntegrationTest {
                     var trace = result.exactCubeTrace();
                     assertThat(trace.fragments()).extracting(ExactCubeFragment::bucketKey)
                             .containsExactlyInAnyOrderElementsOf(selected).doesNotContainAnyElementsOf(wrong);
-                    assertThat(trace.residualSql()).hasSize(3);
+                    assertThat(trace.residualSql()).singleElement().asString().contains(" OR ");
                     long[][] expectedGaps = {{12, DAY}, {3 * DAY, 4 * DAY}, {6 * DAY, end}};
                     for (int i = 0; i < expectedGaps.length; i++) {
-                        assertThat(trace.residualSql().get(i)).contains(
+                        assertThat(trace.residualSql().getFirst()).contains(
                                 "`ts` >= " + expectedGaps[i][0], "`ts` < " + expectedGaps[i][1]);
                         for (String predicate : filter.split(" AND ")) {
-                            assertThat(trace.residualSql().get(i)).contains(predicate);
+                            assertThat(trace.residualSql().getFirst()).contains(predicate);
                         }
                     }
                     assertThat(tracked.calls).containsExactlyElementsOf(trace.residualSql());
@@ -783,10 +795,10 @@ class ExactCubeDifferentialIntegrationTest {
             assertThat(trace.fragments()).extracting(ExactCubeFragment::bucketKey)
                     .containsExactlyInAnyOrderElementsOf(expectedKeys)
                     .doesNotContainAnyElementsOf(incompatibleKeys);
-            assertThat(trace.residualSql()).hasSize(3);
+            assertThat(trace.residualSql()).singleElement().asString().contains(" OR ");
             long[][] expectedGaps = {{8, 9}, {12, 13}, {16, 20}};
             for (int i = 0; i < expectedGaps.length; i++) {
-                assertThat(trace.residualSql().get(i)).contains("SUM(`amount`)", "COUNT(`amount`)",
+                assertThat(trace.residualSql().getFirst()).contains("SUM(`amount`)", "COUNT(`amount`)",
                         "`ts` >= " + expectedGaps[i][0] * DAY, "`ts` < " + expectedGaps[i][1] * DAY,
                         "device = 'x'");
             }
@@ -918,7 +930,7 @@ class ExactCubeDifferentialIntegrationTest {
             var exact = new ExactCubeExecution(sqlAdapter, gatedStore, tracked,
                     new BucketSourceResolver(sqlAdapter, tracked, SCOPE, "ts"),
                     Clock.systemUTC(), DAY,
-                    CacheExecutionConfiguration.defaults().mergeWorkerCount(), workers);
+                    CacheExecutionConfiguration.defaults().mergeWorkerCount(), workers, workers);
             var entry = new ExecuteLogicalQueryService(
                     new LogicalToPhysicalSqlTranslator(300, catalog), new CalciteCanonicalObjectFactory(),
                     (CachedQueryOperations) factory.executeCachedQueryUseCase(), tracked, exact, null);

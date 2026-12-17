@@ -41,6 +41,16 @@ class ExactCubeSqlAdapterTest {
         assertThat(query.limit()).isEqualTo(10);
     }
 
+    @Test void disjointRangesStayInsideTheFilterAndExcludeCachedTime() {
+        var query = ADAPTER.recognize("SELECT region, AVG(amount) AS mean" + FILTER
+                + " AND device = 'x' GROUP BY region").orElseThrow();
+        String sql = ADAPTER.stateStatement(query, java.util.List.of(new CubeInterval(0, 10),
+                new CubeInterval(20, 30), new CubeInterval(40, 60)), query.measures());
+        assertThat(sql).contains("WHERE ((`ts` >= 0 AND `ts` < 10) OR (((",
+                "`ts` >= 20 AND `ts` < 30", "`ts` >= 40 AND `ts` < 60)))) AND (device = 'x')",
+                "GROUP BY `region`");
+    }
+
     @Test void declinesSpecialGroupingAndUnprovenExpressions() {
         assertThat(ADAPTER.recognize("SELECT SUM(amount) AS total" + FILTER + " GROUP BY ALL")).isEmpty();
         assertThat(ADAPTER.recognize("SELECT STREAM region, SUM(amount) AS total" + FILTER

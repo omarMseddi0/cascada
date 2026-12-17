@@ -95,6 +95,10 @@ public final class CertifiedBucketWarming {
                 ? frame : Optional.empty();
     }
 
+    public boolean isPublished(String key) {
+        return publisher.isPublished(key);
+    }
+
     public boolean publishCubeBucket(String key, ResultFrame frame, Duration ttl, String generation,
                                      CertifiedWarmBucket bucket) {
         var binding = bucket.cubeBinding().orElseThrow();

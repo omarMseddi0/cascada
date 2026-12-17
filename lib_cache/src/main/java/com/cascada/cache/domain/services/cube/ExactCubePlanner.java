@@ -63,7 +63,12 @@ public final class ExactCubePlanner {
 
         // If either measure is only available in shared reads, its cheapest
         // cover supplies the other measure at no additional cost.
-        if (requiredMeasures.size() == 1 || !standalone.containsAll(requiredMeasures)) {
+        // With no interior boundary, a scan for one measure can supply both.
+        // Merge overlapping scans and drop the now redundant reads. Every remaining
+        // interval then uses either one shared fragment or two independent fragments.
+        if (requiredMeasures.size() == 1 || !standalone.containsAll(requiredMeasures)
+                || fragmentsByStart.values().stream().flatMap(byInterval -> byInterval.keySet().stream())
+                        .allMatch(interval -> intervalBoundaries.higher(interval.start()) == interval.end())) {
             return sharedCover(query, population, bucketSeconds, requiredMeasures, intervalBoundaries, fragmentsByStart);
         }
         long start = query.interval().start();
@@ -141,6 +146,13 @@ public final class ExactCubePlanner {
                         ? Optional.of(plan) : Optional.empty();
             }
             for (var group : fragments.getOrDefault(point, Map.of()).values()) {
+                if (required.size() == 2) {
+                    var first = group.get(Set.of(required.getFirst()));
+                    var second = group.get(Set.of(required.getLast()));
+                    if (first != null && second != null) {
+                        offerPair(arrivals, best, first, second);
+                    }
+                }
                 for (var fragment : group.values()) {
                     if (!fragment.measures().containsAll(required)) continue;
                     long end = fragment.interval().end();
@@ -154,6 +166,21 @@ public final class ExactCubePlanner {
             }
         }
         throw new IllegalStateException("missing query endpoint");
+    }
+
+    private static void offerPair(Map<Long, CubeCoverStep> arrivals, CubeCoverStep origin,
+                                  ExactCubeFragment first, ExactCubeFragment second) {
+        var interval = first.interval();
+        long end = interval.end();
+        double firstCost = origin.cost() + fragmentCost(first);
+        double cost = firstCost + fragmentCost(second);
+        var previous = arrivals.get(end);
+        if (previous != null && previous.cost() <= cost) return;
+
+        var halfway = new CubeCoverStep(new CubeCoverPosition(end, interval.start()), origin,
+                new CubeCoverEdge(interval, first), firstCost);
+        arrivals.put(end, new CubeCoverStep(new CubeCoverPosition(end, end), halfway,
+                new CubeCoverEdge(interval, second), cost));
     }
 
     private static void advance(CubeCoverStep step, CubeCoverEdge edge, List<CubeMeasure> requiredMeasures,

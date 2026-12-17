@@ -46,7 +46,7 @@ final class BucketWarmer {
             if (coverageIndex != null) coverageIndex.markEvicted(queryHash, bucketSeconds, bucketStart);
         }
         // Valkey is authoritative. A positive bitmap bit can outlive an eviction.
-        if (!forceOverwrite && isAlreadyWarmed(key)) {
+        if (!forceOverwrite && isAlreadyWarmed(target)) {
             if (coverageIndex != null) coverageIndex.markCached(queryHash, bucketSeconds, bucketStart);
             return false;
         }
@@ -109,7 +109,11 @@ final class BucketWarmer {
         return true;
     }
 
-    private boolean isAlreadyWarmed(String key) {
+    private boolean isAlreadyWarmed(BucketWarmTarget target) {
+        String key = target.key();
+        if (target.certification().flatMap(bucket -> bucket.cubeBinding()).isPresent()) {
+            return certifiedWarming.isPublished(key);
+        }
         List<Boolean> presence = cacheBackend.existsForKeys(List.of(key));
         return !presence.isEmpty() && Boolean.TRUE.equals(presence.get(0));
     }

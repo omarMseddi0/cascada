@@ -42,6 +42,17 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
     private static final byte[] MANIFEST_INDEX = bytes("index");
     private static final byte[] MANIFEST_DESCRIPTOR = bytes("descriptor");
     private static final String POSTINGS = ":bucket-postings:";
+    private static final String IS_PUBLISHED = """
+            if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+            local fields = redis.call('HMGET', KEYS[2], 'descriptor', 'index', 'postings')
+            if not fields[1] or not fields[2] or not fields[3] then return 0 end
+            local postings = cjson.decode(fields[3])
+            if #postings == 0 then return 0 end
+            for _, posting in ipairs(postings) do
+                if not redis.call('ZSCORE', posting, KEYS[1]) then return 0 end
+            end
+            return 1
+            """;
     private static final String PUBLISH = """
             if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end
             local previous = redis.call('HGET', KEYS[4], 'postings')
@@ -249,6 +260,14 @@ final class ValkeyExactCubeStore implements ExactCubeStorePort {
             }
             visitor.accept(i, result);
         });
+    }
+
+    @Override
+    public boolean isPublished(String key) {
+        QueryCancellation.requireCurrentActive();
+        Long present = commands.eval(IS_PUBLISHED, ScriptOutputType.INTEGER,
+                new byte[][] {bytes(key), manifestKey(key)});
+        return Long.valueOf(1L).equals(present);
     }
 
     @Override

@@ -190,6 +190,46 @@ final class ExactCubePlannerTest {
                 ? 1 + edge.interval().end() - edge.interval().start() : cacheCost(edge.fragment())).sum();
     }
 
+    @Test void simultaneousAndSeparateMeasuresMatchEveryCoverAcrossThreeDays() {
+        var grain = List.of("region");
+        var query = query(Set.of(SUM, COUNT), grain, new CubeInterval(0, 3));
+        var measures = List.of(Set.of(SUM), Set.of(COUNT), Set.of(SUM, COUNT));
+        for (int layout = 0; layout < 512; layout++) {
+            var candidates = new ArrayList<ExactCubeFragment>();
+            for (int bit = 0; bit < 9; bit++) {
+                if ((layout & (1 << bit)) == 0) continue;
+                int day = bit / 3;
+                int bytes = 1 + ((layout * 17 + bit * 7) % 23) * 650_003;
+                candidates.add(fragment("f" + bit, day, day + 1, grain, measures.get(bit % 3), bytes));
+            }
+            double expected = 4.0;
+            for (var sums : allCovers(candidates, SUM, 0)) {
+                for (var counts : allCovers(candidates, COUNT, 0)) {
+                    expected = Math.min(expected, coverCost(sums, counts));
+                }
+            }
+            var actual = ExactCubePlanner.select(query, POPULATION, candidates, 1)
+                    .map(plan -> coverCost(plan.covers().get(SUM), plan.covers().get(COUNT))).orElse(4.0);
+            assertThat(actual).as("catalog %s", layout).isCloseTo(expected,
+                    org.assertj.core.data.Offset.offset(0.000000001));
+        }
+    }
+
+    @Test void independentDailyFragmentsPreserveBothMeasuresAcrossFourYears() {
+        var candidates = new ArrayList<ExactCubeFragment>();
+        var grain = List.of("region");
+        for (int day = 0; day < 1460; day++) {
+            candidates.add(fragment("sum" + day, day, day + 1, grain, Set.of(SUM), 10));
+            candidates.add(fragment("count" + day, day, day + 1, grain, Set.of(COUNT), 10));
+        }
+        var query = query(Set.of(SUM, COUNT), grain, new CubeInterval(0, 1460));
+        var plan = ExactCubePlanner.select(query, POPULATION, candidates, 1).orElseThrow();
+        for (var measure : query.measures()) {
+            assertThat(plan.covers().get(measure)).hasSize(1460)
+                    .allMatch(edge -> edge.fragment().measures().equals(Set.of(measure)));
+        }
+    }
+
     @Test void denseMillionDescriptorInputCanUseACover() {
         var fragment = fragment("dense", 0, 9, List.of("region"), Set.of(SUM), 10);
         var dense = Collections.nCopies(1_000_000, fragment);

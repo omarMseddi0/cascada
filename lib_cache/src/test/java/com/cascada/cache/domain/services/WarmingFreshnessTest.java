@@ -106,6 +106,33 @@ class WarmingFreshnessTest {
     }
 
     @Test
+    void forcedWindowPreservesOtherDaysAndFutureRequestsDoNoWork() {
+        var warmer = warmer(1, 100, null, null);
+        warmer.recordQuery(TRAFFIC, traffic());
+        warmer.warmCycle(0, 2 * DAY - 1, false);
+        assertThat(warmer.warmCycle(0, DAY - 1, true).bucketsWarmed()).isOne();
+        assertThat(isCached(DAY)).isTrue();
+        assertThat(warmer.warmCycle(3 * DAY, 4 * DAY - 1, true).patternsWarmed()).isZero();
+        assertThat(isCached(0)).isTrue();
+        assertThat(warmer.warmCycle(0, DAY - 1, false).patternsWarmed()).isZero();
+    }
+
+    @Test
+    void scalarValidationDetectsAnAppendToYesterdayAcrossRollover() {
+        var rows = new AtomicInteger(1);
+        var detector = new DataChangeDetector(backend, sql -> sql, sql -> trafficRows(rows.get()),
+                "SELECT 1 FROM traffic WHERE ts >= {start} AND ts <= {end}", Duration.ofDays(7));
+        var warmer = warmer(1, 100, detector, null);
+        warmer.recordQuery(TRAFFIC, traffic());
+        var lookback = Duration.ofDays(2);
+        warmer.warmLookbackWindow(now.get().getEpochSecond(), lookback);
+        assertThat(backend.loadValidationBaseline().orElseThrow().window()).isEqualTo(new TimeRange(0, 2 * DAY - 1));
+        rows.incrementAndGet();
+        now.set(now.get().plus(Duration.ofDays(1)));
+        assertThat(warmer.warmLookbackWindow(now.get().getEpochSecond(), lookback).bucketsWarmed()).isEqualTo(2);
+    }
+
+    @Test
     void everyWarmedBucketExpiresAfterTheConfiguredTimeToLive() {
         WarmingOrchestrator warmer = warmer(1, 100, null, null);
         warmer.recordQuery(TRAFFIC, traffic());
@@ -198,6 +225,7 @@ class WarmingFreshnessTest {
         var unstable = runGroupedCycle(warmer);
 
         assertThat(warmed).containsExactly(0L);
+        assertThat(unstable.patternsWarmed()).isZero();
         assertThat(unstable.bucketsWarmed()).isZero();
         assertThat(isCached(0)).isFalse();
         assertThat(isCached(DAY)).isTrue();

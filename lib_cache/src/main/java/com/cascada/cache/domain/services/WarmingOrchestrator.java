@@ -209,21 +209,23 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
         long todayStart = BucketMath.floor(nowSeconds, SECONDS_PER_DAY);
         boolean wholeDays = lookbackSeconds % SECONDS_PER_DAY == 0;
         long warmStart = (wholeDays ? todayStart : nowSeconds) - lookbackSeconds;
-        long validationStart = wholeDays ? todayStart - lookbackSeconds + SECONDS_PER_DAY
-                : BucketMath.floor(warmStart, bucketSeconds) + bucketSeconds;
-        long validationEnd = wholeDays ? todayStart - SECONDS_PER_DAY - 1 : currentBucketStart - bucketSeconds - 1;
+        long start = BucketMath.floor(warmStart, bucketSeconds);
+        long end = currentBucketStart - 1;
+        if (end < start) {
+            return new WarmingReport(0, 0, 0);
+        }
         if (dataChangeDetector != null && dataChangeDetector.validatesBuckets()) {
-            long start = BucketMath.floor(warmStart, bucketSeconds);
-            long end = currentBucketStart - 1;
-            if (end < start) {
-                return new WarmingReport(0, 0, 0);
-            }
             ensureWarmWindowWithinLimit(start, end);
             return warmValidatedBuckets(new TimeRange(start, end), bucketSeconds);
         }
-        ValidationCheck check = dataChangeDetector != null && validationEnd >= validationStart
-                ? dataChangeDetector.check(new TimeRange(validationStart, validationEnd)) : null;
-        WarmingReport report = warmCycle(warmStart, currentBucketStart - 1, check != null && check.changed());
+        // Include the newest completed bucket before it can enter a later baseline.
+        ValidationCheck check = dataChangeDetector == null ? null : dataChangeDetector.check(new TimeRange(start, end));
+        boolean refreshHistory = check != null && check.changed();
+        if (refreshHistory) {
+            ensureWarmWindowWithinLimit(start, end);
+            invalidateHistoryBeforeWarming();
+        }
+        WarmingReport report = warmCycle(warmStart, end, refreshHistory);
         if (check != null && lastCycleSucceeded) {
             dataChangeDetector.acknowledge(check);
         }
@@ -239,7 +241,11 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
             return new WarmingReport(0, 0, 0);
         }
 
-        invalidateBuckets(check.changedBuckets(), bucketSeconds);
+        if (check.requiresFullRefresh()) {
+            invalidateHistoryBeforeWarming();
+        } else {
+            invalidateBuckets(check.changedBuckets(), bucketSeconds);
+        }
         Map<QueryHash, Set<Long>> writes = new LinkedHashMap<>();
         try {
             WarmingReport report = warmCycle(window.startTimestampSeconds(), window.endTimestampSeconds(),
@@ -275,10 +281,16 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
         }
         invalidateBuckets(buckets, bucketSeconds);
         writes.keySet().forEach(warmingQueue::vote);
-        int discarded = Math.toIntExact(writes.values().stream().flatMap(Set::stream)
-                .filter(buckets::contains).count());
+        int retainedPatterns = 0;
+        int discarded = 0;
+        for (var written : writes.values()) {
+            int before = written.size();
+            written.removeAll(buckets);
+            discarded += before - written.size();
+            if (!written.isEmpty()) retainedPatterns++;
+        }
         return WarmingReport.builder()
-                .patternsWarmed(report.patternsWarmed())
+                .patternsWarmed(retainedPatterns)
                 .bucketsWarmed(report.bucketsWarmed() - discarded)
                 .bucketsSkipped(report.bucketsSkipped() + discarded)
                 .build();
@@ -322,22 +334,14 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
         long nowSeconds = clock.instant().getEpochSecond();
         long warmEndTimestampSeconds = Math.min(requestedWarmEndTimestampSeconds,
                 BucketMath.floor(nowSeconds, configuration.bucketSeconds()) - 1);
-        if (forceOverwrite) {
-            invalidateHistoryBeforeWarming();
+        // Manual replacement is scoped to the selected keys in BucketWarmer.
+        if (warmEndTimestampSeconds < warmStartTimestampSeconds) {
+            return new WarmingReport(0, 0, 0);
         }
         // LAYER 1: recent patterns voted by the read path.
         List<QueryHash> layer1 = warmingQueue.consumeAll();
         try {
-            Map<QueryHash, CanonicalQueryObject> toWarm = new LinkedHashMap<>();
-            layer1.forEach(hash -> findCanonicalQuery(hash).ifPresent(canonical -> toWarm.put(hash, canonical)));
-            // LAYER 2: persistent top-N popular queries, skipping anything Layer 1 already covered.
-            popularityTracker.topByPopularity(configuration.topNQueries()).stream()
-                    .filter(popularQuery -> !toWarm.containsKey(popularQuery.queryHash()))
-                    .forEach(popularQuery -> resolveCanonicalQuery(popularQuery)
-                            .ifPresent(resolved -> {
-                                rememberCanonical(resolved.queryHash(), resolved.canonical());
-                                toWarm.putIfAbsent(resolved.queryHash(), resolved.canonical());
-                            }));
+            var toWarm = collectWarmingQueries(layer1);
             int patternsWarmed = 0;
             int bucketsWarmed = 0;
             int bucketsSkipped = 0;
@@ -348,7 +352,7 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
                             : writes.computeIfAbsent(entry.getKey(), ignored -> new LinkedHashSet<>());
                     PatternWarmingResult result = warmSinglePattern(entry.getKey(), entry.getValue(),
                             warmStartTimestampSeconds, warmEndTimestampSeconds, forceOverwrite, written);
-                    patternsWarmed++;
+                    if (result.bucketsWarmed() > 0) patternsWarmed++;
                     bucketsWarmed += result.bucketsWarmed();
                     bucketsSkipped += result.bucketsSkipped();
                 } catch (RuntimeException failure) {
@@ -363,6 +367,7 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
             lastCycleSucceeded = patternsSucceeded;
             if (writes != null) {
                 // A failed pattern can have written earlier buckets before failing.
+                patternsWarmed = Math.toIntExact(writes.values().stream().filter(set -> !set.isEmpty()).count());
                 bucketsWarmed = writes.values().stream().mapToInt(Set::size).sum();
             }
             return WarmingReport.builder()
@@ -375,6 +380,21 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
             layer1.forEach(warmingQueue::vote);
             throw setupFailure;
         }
+    }
+
+    private Map<QueryHash, CanonicalQueryObject> collectWarmingQueries(List<QueryHash> recent) {
+        Map<QueryHash, CanonicalQueryObject> queries = new LinkedHashMap<>();
+        recent.forEach(hash -> findCanonicalQuery(hash).ifPresent(query -> queries.put(hash, query)));
+        // Persisted SQL may produce a different hash under the current canonicalizer.
+        popularityTracker.topByPopularity(configuration.topNQueries()).stream()
+                .filter(popular -> !queries.containsKey(popular.queryHash()))
+                .map(this::resolveCanonicalQuery)
+                .flatMap(Optional::stream)
+                .forEachOrdered(resolved -> {
+                    rememberCanonical(resolved.queryHash(), resolved.canonical());
+                    queries.putIfAbsent(resolved.queryHash(), resolved.canonical());
+                });
+        return queries;
     }
 
     private void invalidateHistoryBeforeWarming() {

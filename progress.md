@@ -59,3 +59,7 @@ The December 13 split qualification passed **893 distinct test cases** across ru
 The corrected SQL renderer matched the previous output on 125 benchmark SQL files and 2,000 generated expressions. All 25 standalone shapes completed in the corrected run. The full 720-case compiler matrix after the BETWEEN correction had 350 rewrites, 50 flagged forms and 320 unsupported forms, with no stray ASYMMETRIC modifiers. Separate negative tests verify that an unregistered source, a changed measure, a changed filter and an incompatible grain cannot masquerade as an alias-only change. Dynamic precision checks and the graph cost model remain relevant even when every interval has a physical key.
 
 A subsequent SQL regression checks that changing both the source alias and the output alias of SUM / COUNT preserves the cache key, formula and stored column names. The focused SQL and cache reactor passed after that change.
+
+## Matched local Gluten timings
+
+[Per-query measurements](docs/gluten-performance.md) cover 22 TPC-H queries and eight aggregations over 100 million synthetic events. Median warm pass times were 25.14 s for Spark and 15.02 s for Gluten on TPC-H (1.67×), and 19.77 s and 9.80 s on the event table (2.02×). All 30 queries used native stages in the Gluten runs and matched the vanilla row multisets across all four passes. These timings exclude Valkey and transport. A separate post-commit Spark check verified a qualified SUM / COUNT expression across alias changes, one cached day plus a gap, and two cached days with no physical execution.

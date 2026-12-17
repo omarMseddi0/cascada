@@ -1,6 +1,7 @@
 package com.cascada.cache.domain.services.cube;
 
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
+import com.cascada.cache.domain.models.cancellation.QueryExecutionScope;
 import com.cascada.cache.domain.models.cube.CubeColumnType;
 import com.cascada.cache.domain.models.cube.CubeInterval;
 import com.cascada.cache.domain.models.cube.CubeMeasure;
@@ -28,6 +29,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -45,10 +47,11 @@ public final class ExactCubeExecution {
     private final long bucketSeconds;
     private final int mergeWorkers;
     private final Executor mergeExecutor;
+    private final Executor gapExecutor;
 
     public ExactCubeExecution(ExactCubeSqlPort sql, ReadExactCubePort store, LatestQueryExecutorPort executor,
                               BucketSourceResolver sources, Clock clock, long bucketSeconds,
-                              int mergeWorkers, Executor mergeExecutor) {
+                              int mergeWorkers, Executor mergeExecutor, Executor gapExecutor) {
         this.sql = sql;
         this.store = store;
         this.executor = executor;
@@ -57,6 +60,7 @@ public final class ExactCubeExecution {
         this.bucketSeconds = bucketSeconds;
         this.mergeWorkers = mergeWorkers;
         this.mergeExecutor = mergeExecutor;
+        this.gapExecutor = gapExecutor;
     }
 
     public QueryResult execute(String physicalSql, Optional<CanonicalQueryObject> canonical,
@@ -159,7 +163,9 @@ public final class ExactCubeExecution {
         if (!ExactCubePlanChecker.valid(query, population, plan, bucketSeconds)) {
             throw new IllegalStateException("invalid cube cover");
         }
-        var state = new ExactCubeState(query, population.source(), mergeWorkers, mergeExecutor);
+        boolean independent = query.measures().size() == 2
+                && !plan.covers().get(CubeMeasure.SUM).equals(plan.covers().get(CubeMeasure.COUNT));
+        var state = new ExactCubeState(query, independent, mergeWorkers, mergeExecutor);
         var measuresByBucket = new LinkedHashMap<ExactCubeFragment, EnumSet<CubeMeasure>>();
         var residualMeasuresByInterval = new LinkedHashMap<CubeInterval, EnumSet<CubeMeasure>>();
         for (CubeMeasure measure : query.measures().stream().sorted().toList()) {
@@ -173,6 +179,59 @@ public final class ExactCubeExecution {
                 }
             }
         }
+        var ranges = new LinkedHashMap<EnumSet<CubeMeasure>, List<CubeInterval>>();
+        residualMeasuresByInterval.forEach((interval, measures) ->
+                ranges.computeIfAbsent(measures, ignored -> new ArrayList<>()).add(interval));
+
+        // Only the requesting thread mutates the merge state. Spark jobs run alongside
+        // Valkey reads, and are consumed in plan order regardless of completion order.
+        var jobs = new LinkedHashMap<EnumSet<CubeMeasure>, CompletableFuture<ResultFrame>>();
+        try {
+            ranges.forEach((measures, intervals) -> {
+                QueryCancellation.requireCurrentActive();
+                var statement = sql.stateStatement(query, intervals, measures);
+                submitted.add(statement);
+                jobs.put(measures, CompletableFuture.supplyAsync(
+                        QueryExecutionScope.propagate(() -> executor.execute(statement)), gapExecutor));
+            });
+            readBuckets(query, population, measuresByBucket, reads, state);
+            var keyColumns = IntStream.range(0, query.grain().size())
+                    .mapToObj(keyIndex -> "cube_k" + keyIndex).toList();
+            jobs.forEach((measures, job) -> {
+                var columns = new EnumMap<CubeMeasure, String>(CubeMeasure.class);
+                measures.forEach(measure -> columns.put(measure, measure.stateLabel()));
+                state.add(job.join(), query.grain(), keyColumns, "cube_rows", columns, List.of());
+            });
+        } catch (RuntimeException | Error failure) {
+            // An invalidated payload must not leave Spark work racing the authoritative read.
+            for (var job : jobs.values()) {
+                job.handle((result, error) -> null).join();
+            }
+            throw failure;
+        }
+        var source = population.source();
+        var result = state.finish();
+        String outer = null;
+        if (query.outerSql() != null) {
+            outer = query.outerSql();
+            var types = query.projections().stream().map(projection -> switch (projection.operation()) {
+                case KEY -> source.types().get(projection.column());
+                case SUM, COUNT -> CubeColumnType.LONG;
+                case AVG -> CubeColumnType.DOUBLE;
+            }).toList();
+            result = executor.executeWithAggregate(outer, query.outerRelation(), result, types);
+        }
+        var current = certificates(population, reads);
+        if (reads.stream().anyMatch(fragment -> !fragment.sourceCertificate().equals(current.get(fragment.interval())))) {
+            throw new IllegalStateException("cached source population changed");
+        }
+        QueryCancellation.requireCurrentActive();
+        return new QueryResult(result, true, trace("exact-cube", "verified", reads, submitted, outer, planningNanos));
+    }
+
+    private void readBuckets(ExactCubeQuery query, CubePopulation population,
+                             Map<ExactCubeFragment, EnumSet<CubeMeasure>> measuresByBucket,
+                             List<ExactCubeFragment> reads, ExactCubeState state) {
         var fragments = List.copyOf(measuresByBucket.keySet());
         store.visitBuckets(fragments, (index, value) -> {
             if (index != reads.size() || index >= fragments.size()) {
@@ -195,35 +254,6 @@ public final class ExactCubeExecution {
         if (reads.size() != fragments.size()) {
             throw new IllegalStateException("incomplete cube bucket delivery");
         }
-        var source = population.source();
-        var keyColumns = IntStream.range(0, query.grain().size())
-                .mapToObj(keyIndex -> "cube_k" + keyIndex).toList();
-        for (var entry : residualMeasuresByInterval.entrySet()) {
-            String residual = sql.stateStatement(query, entry.getKey(), entry.getValue());
-            submitted.add(residual);
-            var columns = new EnumMap<CubeMeasure, String>(CubeMeasure.class);
-            for (CubeMeasure measure : entry.getValue()) {
-                columns.put(measure, measure.stateLabel());
-            }
-            state.add(executor.execute(residual), query.grain(), keyColumns, "cube_rows", columns, List.of());
-        }
-        var result = state.finish();
-        String outer = null;
-        if (query.outerSql() != null) {
-            outer = query.outerSql();
-            var types = query.projections().stream().map(projection -> switch (projection.operation()) {
-                case KEY -> source.types().get(projection.column());
-                case SUM, COUNT -> CubeColumnType.LONG;
-                case AVG -> CubeColumnType.DOUBLE;
-            }).toList();
-            result = executor.executeWithAggregate(outer, query.outerRelation(), result, types);
-        }
-        var current = certificates(population, reads);
-        if (reads.stream().anyMatch(fragment -> !fragment.sourceCertificate().equals(current.get(fragment.interval())))) {
-            throw new IllegalStateException("cached source population changed");
-        }
-        QueryCancellation.requireCurrentActive();
-        return new QueryResult(result, true, trace("exact-cube", "verified", reads, submitted, outer, planningNanos));
     }
 
     private QueryResult direct(String physicalSql, String reason,

@@ -132,7 +132,7 @@ public final class CascadaEngineFactory implements AutoCloseable {
                     Clock clock = Clock.systemUTC();
                     exactCube = new ExactCubeExecution(exactSql, cubeStore, latest, bucketSources,
                             clock, settings.cacheExecution().bucketSeconds(),
-                            settings.cacheExecution().mergeWorkerCount(), mergeTasks);
+                            settings.cacheExecution().mergeWorkerCount(), mergeTasks, cacheTasks);
                     certifiedWarming = new CertifiedBucketWarming(exactSql, cubeStore, latest, bucketSources, clock);
                 }
             }

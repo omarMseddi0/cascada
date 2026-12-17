@@ -311,48 +311,7 @@ public final class FrameMergeService {
             }
             return Integer.compare(left, right); // Stable SQL ties retain merge group order.
         };
-        int[] selectedRows = new int[limit];
-        if (limit > 0 && !orderBy.isEmpty() && limit < frame.rowCount()) {
-            // Keep a bounded heap with the worst selected row at the root.
-            int heapSize = 0;
-            for (int row = 0; row < frame.rowCount(); row++) {
-                if (heapSize < limit) {
-                    int slot = heapSize++;
-                    while (slot > 0) {
-                        int parent = (slot - 1) >>> 1;
-                        if (comparator.applyAsInt(row, selectedRows[parent]) <= 0) {
-                            break;
-                        }
-                        selectedRows[slot] = selectedRows[parent];
-                        slot = parent;
-                    }
-                    selectedRows[slot] = row;
-                } else if (comparator.applyAsInt(row, selectedRows[0]) < 0) {
-                    int slot = 0;
-                    while (slot < heapSize / 2) {
-                        int child = slot * 2 + 1;
-                        if (child + 1 < heapSize && comparator.applyAsInt(selectedRows[child + 1], selectedRows[child]) > 0) {
-                            child++;
-                        }
-                        if (comparator.applyAsInt(row, selectedRows[child]) >= 0) {
-                            break;
-                        }
-                        selectedRows[slot] = selectedRows[child];
-                        slot = child;
-                    }
-                    selectedRows[slot] = row;
-                }
-            }
-            IntStableSort.sort(selectedRows, comparator);
-        } else if (limit > 0) {
-            for (int row = 0; row < limit; row++) {
-                selectedRows[row] = row;
-            }
-            if (!orderBy.isEmpty()) {
-                IntStableSort.sort(selectedRows, comparator);
-            }
-        }
-
+        int[] selectedRows = IntStableSort.select(frame.rowCount(), limit, !orderBy.isEmpty(), comparator);
         return selectAndProject(frame, selectedRows, limit, canonicalObject, hasProjection);
     }
 

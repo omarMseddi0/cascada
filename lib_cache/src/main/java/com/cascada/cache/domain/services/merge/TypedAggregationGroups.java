@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.IntPredicate;
 
 /**
  * Open-addressing group table with row-major, paged group state.
@@ -135,11 +136,19 @@ final class TypedAggregationGroups {
         return type == ColumnType.STRING || type == ColumnType.DECIMAL;
     }
 
-    void accumulateFrame(FrameColumnReader[] input, int rowCount) {
+    void accumulateFrame(FrameColumnReader[] input, int rowCount, IntPredicate keep) {
         if (rowHashes.length < rowCount) {
             rowHashes = new long[rowCount];
         }
         computeRowHashes(input, rowCount, rowHashes);
+        if (keep != null) {
+            for (int row = 0; row < rowCount; row++) {
+                if ((row & 1023) == 0) QueryCancellation.requireCurrentActive();
+                if (ownsHash(rowHashes[row]) && keep.test(row))
+                    accumulateRow(input, row, findOrCreate(input, row, rowHashes[row]));
+            }
+            return;
+        }
         for (int row = 0; row < rowCount; row++) {
             if ((row & 1023) == 0) {
                 QueryCancellation.requireCurrentActive();
@@ -237,7 +246,22 @@ final class TypedAggregationGroups {
         return CompletableFuture.allOf(work).thenCompose(ignored -> scatter.get());
     }
 
-    void accumulateFrame(PartitionedFrame frame) {
+    void accumulateFrame(PartitionedFrame frame, IntPredicate keep) {
+        if (keep == null) {
+            accumulateFrame(frame);
+            return;
+        }
+        int start = frame.offsets[partitionIndex];
+        int end = frame.offsets[partitionIndex + 1];
+        for (int offset = start; offset < end; offset++) {
+            if (((offset - start) & 1023) == 0) QueryCancellation.requireCurrentActive();
+            int row = frame.rows[offset];
+            if (keep.test(row))
+                accumulateRow(frame.columns, row, findOrCreate(frame.columns, row, frame.hashes[row]));
+        }
+    }
+
+    private void accumulateFrame(PartitionedFrame frame) {
         int start = frame.offsets[partitionIndex];
         int count = frame.offsets[partitionIndex + 1] - start;
         for (int position = 0; position < count; position++) {

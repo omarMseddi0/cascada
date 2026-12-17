@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.function.IntPredicate;
 import java.util.stream.IntStream;
 
 import static com.cascada.cache.domain.services.merge.TypedFrameAggregator.*;
@@ -114,13 +115,18 @@ public final class TypedFrameAccumulator {
     }
 
     public void accept(ResultFrame input) {
+        accept(input, null);
+    }
+
+    /** The optional predicate reads immutable source columns and runs on the row's owning partition. */
+    public void accept(ResultFrame input, IntPredicate keep) {
         QueryCancellation.requireCurrentActive();
         validateCompatibleSchemas(List.of(schema, input));
         if (input.rowCount() == 0) {
             return;
         }
         if (partitions.size() == 1) {
-            accumulateFrame(partitions.get(0), input);
+            accumulateFrame(partitions.get(0), input, keep);
             return;
         }
         // Wait before scheduling more work so the number of retained input frames never exceeds
@@ -137,17 +143,39 @@ public final class TypedFrameAccumulator {
         for (int partition = 0; partition < partitions.size(); partition++) {
             TypedAggregationGroups groups = partitions.get(partition);
             partitionTails.set(partition, CompletableFuture.allOf(partitionTails.get(partition), routed)
-                    .thenRunAsync(QueryExecutionScope.propagate(() -> groups.accumulateFrame(routedFrame)),
+                    .thenRunAsync(QueryExecutionScope.propagate(() -> groups.accumulateFrame(routedFrame, keep)),
                             partitionExecutor));
         }
         framesInFlight.addLast(allPartitionWork());
         routingBuffers.addLast(routedFrame);
     }
 
-    private static void accumulateFrame(TypedAggregationGroups groups, ResultFrame input) {
+    private static void accumulateFrame(TypedAggregationGroups groups, ResultFrame input, IntPredicate keep) {
         FrameColumnReader[] columns = new FrameColumnReader[input.columnNames().size()];
         Arrays.setAll(columns, input::columnReader);
-        groups.accumulateFrame(columns, input.rowCount());
+        groups.accumulateFrame(columns, input.rowCount(), keep);
+    }
+
+    private void completePartitions() {
+        QueryCancellation.requireCurrentActive();
+        awaitCompletion(allPartitionWork());
+        framesInFlight.clear();
+        routingBuffers.clear();
+    }
+
+    /** Cube consumers apply SQL ordering themselves. Skip sorting intermediate group keys. */
+    public ResultFrame finishUnordered() {
+        completePartitions();
+        int size = 0;
+        for (var partition : partitions) size = Math.addExact(size, partition.groupCount);
+        long[] ids = new long[size];
+        int index = 0;
+        for (int partition = 0; partition < partitions.size(); partition++) {
+            int count = partitions.get(partition).groupCount;
+            long prefix = (long) partition << Integer.SIZE;
+            for (int group = 0; group < count; group++) ids[index++] = prefix | group;
+        }
+        return buildMergedFrame(ids);
     }
 
     /** Every merged group, in dimension order, with all ingredient columns of the input schema. */
@@ -284,10 +312,7 @@ public final class TypedFrameAccumulator {
      * dimension order: each partition is sorted on its own, then the sorted partitions are merged.
      */
     private long[] orderedGroups() {
-        QueryCancellation.requireCurrentActive();
-        awaitCompletion(allPartitionWork());
-        framesInFlight.clear();
-        routingBuffers.clear();
+        completePartitions();
         if (partitions.size() == 1) {
             QueryCancellation.requireCurrentActive();
             return Arrays.stream(partitions.get(0).sortedGroupIds(dimensions)).asLongStream().toArray();

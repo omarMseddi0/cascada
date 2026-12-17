@@ -107,7 +107,7 @@ class CoverageIndexedEngineTest {
     }
 
     @Test
-    void bitmapAnswersPresenceWithZeroExistsRoundTrips() {
+    void bitmapChecksUnknownBucketsWithOneExistsRoundTrip() {
         CanonicalQueryObject canonical = globalAggregateOverThreeDays();
         QueryHash hash = hashGenerator.generateQueryHash(canonical, 300);
 
@@ -131,7 +131,7 @@ class CoverageIndexedEngineTest {
                 backend, fakeSpark, fakeRewriter, CacheExecutionConfiguration.defaults(), coverage);
         ResultFrame result = engine.execute(canonical, hash);
 
-        assertThat(backend.existsCalls.get()).isZero(); // the bitmap replaced the EXISTS phase
+        assertThat(backend.existsCalls.get()).isEqualTo(1); // verify local negatives
         assertThat(gapSqls).containsExactly("GAP_SQL"); // only the day-2 gap hit Spark
         assertThat(((Number) result.rows().get(0).get("bytes")).doubleValue()).isEqualTo(60.0);
     }
@@ -153,6 +153,7 @@ class CoverageIndexedEngineTest {
         assertThat(engine.tryReadComplete(query, hash)).hasValueSatisfying(frame ->
                 assertThat(((Number) frame.rows().getFirst().get("bytes")).doubleValue()).isEqualTo(60));
         assertThat(backend.existsCalls.get()).isEqualTo(1);
+        assertThat(engine.execute(query, hash).rows().getFirst().get("bytes")).isEqualTo(60.0);
     }
 
     @Test

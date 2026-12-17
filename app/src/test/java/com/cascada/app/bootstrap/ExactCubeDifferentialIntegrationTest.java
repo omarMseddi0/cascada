@@ -560,6 +560,24 @@ class ExactCubeDifferentialIntegrationTest {
         }
     }
 
+    @Test void warmingRepairsAnEvictedManifestWithoutLosingTheOrdinaryKey() {
+        String producer = aggregate("AVG", "region, device", 0, 1, "");
+        try (var engine = factory(SCOPE, true); var inspector = RedisClient.create(valkey.uri());
+             var connection = inspector.connect()) {
+            var keys = warm(engine, producer, 0, 1);
+            var commands = connection.sync();
+            var manifest = "QC:V4:exact:v2:manifest:" + keys.getFirst();
+            assertThat(commands.del(manifest)).isOne();
+            assertThat(commands.exists(keys.getFirst())).isOne();
+            assertThat(warm(engine, producer, 0, 1)).isEqualTo(keys);
+            assertThat(commands.exists(manifest)).isOne();
+            String consumer = aggregate("AVG", "region", 0, 1, "");
+            tracked.calls.clear();
+            check(consumer, false, engine.executeLogicalQueryUseCase().query(consumer), "exact-cube");
+            assertThat(tracked.calls).isEmpty();
+        }
+    }
+
     @Test void usesTheOriginalAverageBucketForBothOrdinaryAndNestedSql() {
         String producer = aggregate("AVG", "region, device", 0, HIGH, "");
         String consumer = "WITH sliced AS (" + aggregate("AVG", "region", 0, HIGH, " AND device = 'x'")
@@ -859,6 +877,11 @@ class ExactCubeDifferentialIntegrationTest {
                     if (planned.incrementAndGet() == queries.size()) allPlanned.complete(null);
                     releaseReads.join();
                     delegate.visitBuckets(manifests, visitor);
+                }
+
+                @Override
+                public boolean isPublished(String key) {
+                    throw new AssertionError("The query route must not check warming state");
                 }
 
                 @Override

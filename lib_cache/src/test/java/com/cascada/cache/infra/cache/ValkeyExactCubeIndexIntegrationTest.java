@@ -56,6 +56,13 @@ class ValkeyExactCubeIndexIntegrationTest {
             assertThat(store.candidates(population, range, List.of("unknown"), measure)).isEmpty();
             assertThat(calls(commands.info("commandstats"), "keys")).isEqualTo(keysBefore);
             assertThat(calls(commands.info("commandstats"), "scan")).isEqualTo(scansBefore);
+            assertThat(store.isPublished(common)).isTrue();
+            commands.del(ValkeyExactCubeStore.PREFIX + "manifest:" + common);
+            assertThat(store.isPublished(common)).isFalse();
+            assertThat(store.isPublished(rare)).isTrue();
+            commands.keys(ValkeyExactCubeStore.PREFIX + "*:bucket-postings:*").forEach(key -> commands.zrem(key, rare));
+            assertThat(store.isPublished(rare)).isFalse();
+            assertThat(backend.existsForKeys(List.of(common, rare))).containsExactly(true, true);
         } finally {
             client.shutdown();
         }

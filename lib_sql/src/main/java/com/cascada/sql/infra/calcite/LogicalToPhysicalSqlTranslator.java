@@ -83,7 +83,7 @@ public final class LogicalToPhysicalSqlTranslator implements LogicalSqlTranslato
                 || containsNestedSelect(parsed, candidate)
                 || !(stripAlias(candidate.getFrom()) instanceof SqlIdentifier)
                 || candidate.getFrom() instanceof SqlCall as && as.getKind() == SqlKind.AS && as.operandCount() > 2) {
-            return new ScopedLogicalSqlTranslator(catalog, logicalSql).translate(parsed);
+            return new ScopedLogicalSqlTranslator(catalog, logicalSql, this).translate(parsed);
         }
         SqlSelect select = extractSelect(parsed);
 
@@ -112,7 +112,7 @@ public final class LogicalToPhysicalSqlTranslator implements LogicalSqlTranslato
         String qualifier = fromHasAlias
                 ? SqlTrees.lastName(((SqlCall) from).operand(1)) : logicalTableName;
         SqlNode renamedRoot = parsed.accept(renamer(registeredTable, aliasReferences, qualifier, fromHasAlias));
-        applyTimeBucketingIfGrouped(extractSelect(renamedRoot), registeredTable);
+        applyTimeBucketingIfGrouped(extractSelect(renamedRoot), registeredTable.physicalTimeColumns());
 
         return CalciteSql.unparse(renamedRoot).replace(sentinel, SqlTrees.deltaSource(registeredTable.deltaPath()));
     }
@@ -225,9 +225,8 @@ public final class LogicalToPhysicalSqlTranslator implements LogicalSqlTranslato
 
     // --- time bucketing --------------------------------------------------------------------------
 
-    private void applyTimeBucketingIfGrouped(SqlSelect select, RegisteredTable table) {
+    void applyTimeBucketingIfGrouped(SqlSelect select, Set<String> declaredPhysicalTimeColumns) {
         SqlNodeList group = select.getGroup();
-        Set<String> declaredPhysicalTimeColumns = table.physicalTimeColumns();
         if (group == null || declaredPhysicalTimeColumns.isEmpty()) {
             return;
         }

@@ -369,7 +369,22 @@ public final class CacheExecutionEngine {
      * The cache read detects stale positive bits so the affected buckets can be recovered.
      */
     private List<Boolean> resolvePresence(QueryHash queryHash, List<Long> bodyDays, List<String> requiredKeys) {
-        return knownPresence(queryHash, bodyDays).orElseGet(() -> backendPresence(requiredKeys));
+        var known = knownPresence(queryHash, bodyDays);
+        if (known.isEmpty()) return backendPresence(requiredKeys);
+        var mask = known.orElseThrow();
+        if (allPresent(mask)) return mask;
+
+        // A local negative is unknown to this process. Another warmer may own the key.
+        var unknown = new ArrayList<String>();
+        for (int i = 0; i < mask.size(); i++) {
+            if (!mask.get(i)) unknown.add(requiredKeys.get(i));
+        }
+        var confirmed = backendPresence(unknown).iterator();
+        var resolved = new ArrayList<>(mask);
+        for (int i = 0; i < mask.size(); i++) {
+            if (!mask.get(i)) resolved.set(i, confirmed.next());
+        }
+        return resolved;
     }
 
     private Optional<List<Boolean>> knownPresence(QueryHash queryHash, List<Long> bodyDays) {

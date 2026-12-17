@@ -82,4 +82,35 @@ class LogicalToPhysicalSqlTranslatorTest {
         assertThat(canonical.timeRange().startTimestampSeconds()).isZero();
         assertThat(canonical.timeRange().endTimestampSeconds()).isEqualTo(86_399);
     }
+
+    @Test
+    void groupedTimeFollowsRawColumnsThroughWildcardsAndRenames() {
+        assertThat(translator.translate("WITH p AS (SELECT * FROM traffic) "
+                + "SELECT ts, SUM(bytes) FROM p GROUP BY ts", catalogWithTraffic()))
+                .contains("GROUP BY CAST(FLOOR(D17 / 300) * 300 AS BIGINT)");
+        assertThat(translator.translate("WITH p AS (SELECT ts AS tick, bytes FROM traffic) "
+                + "SELECT tick, SUM(bytes) FROM (SELECT * FROM p) q GROUP BY tick", catalogWithTraffic()))
+                .contains("GROUP BY CAST(FLOOR(tick / 300) * 300 AS BIGINT)");
+        assertThat(translator.translate("WITH p AS (SELECT bytes AS ts FROM traffic) "
+                + "SELECT ts, COUNT(*) FROM p GROUP BY ts", catalogWithTraffic())).doesNotContain("FLOOR");
+    }
+
+    @Test
+    void wildcardOverShadowingCteKeepsProjectedNames() {
+        String physical = translator.translate(
+                "WITH traffic AS (SELECT bytes AS country FROM traffic), "
+                        + "projected AS (SELECT * FROM traffic) SELECT country FROM projected",
+                catalogWithTraffic());
+
+        assertThat(physical).contains("M2").doesNotContain("C5");
+    }
+
+    @Test
+    void wildcardOverRegisteredTableStillMapsPhysicalNames() {
+        String physical = translator.translate(
+                "WITH projected AS (SELECT * FROM traffic) SELECT country FROM projected",
+                catalogWithTraffic());
+
+        assertThat(physical).contains("C5");
+    }
 }

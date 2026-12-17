@@ -190,6 +190,8 @@ public final class ExactCubeExecution {
             throw new IllegalStateException("incomplete cube bucket delivery");
         }
         var source = population.source();
+        var keyColumns = IntStream.range(0, query.grain().size())
+                .mapToObj(keyIndex -> "cube_k" + keyIndex).toList();
         for (var entry : residualMeasuresByInterval.entrySet()) {
             String residual = sql.stateStatement(query, entry.getKey(), entry.getValue());
             submitted.add(residual);
@@ -197,8 +199,6 @@ public final class ExactCubeExecution {
             for (CubeMeasure measure : entry.getValue()) {
                 columns.put(measure, measure.stateLabel());
             }
-            var keyColumns = IntStream.range(0, query.grain().size())
-                    .mapToObj(keyIndex -> "cube_k" + keyIndex).toList();
             state.add(executor.execute(residual), query.grain(), keyColumns, "cube_rows", columns, List.of());
         }
         var result = state.finish();

@@ -12,12 +12,16 @@ import org.apache.calcite.sql.util.SqlShuttle;
 /** Resolves each SELECT scope separately, preserving the logical output names of derived relations. */
 final class ScopedLogicalSqlTranslator {
     private final TableCatalog catalog;
+    private final LogicalToPhysicalSqlTranslator translator;
+    private final Map<String, Set<String>> cteTimes = new HashMap<>();
+    private final Map<SqlNode, Set<String>> projectedTimes = new IdentityHashMap<>();
     private final Map<String, RegisteredTable> wildcardRelations = new HashMap<>();
     private final Map<String, String> paths = new LinkedHashMap<>();
     private final Set<SqlNode> translated = Collections.newSetFromMap(new IdentityHashMap<>());
     private final String sentinelPrefix;
 
-    ScopedLogicalSqlTranslator(TableCatalog catalog, String originalSql) {
+    ScopedLogicalSqlTranslator(TableCatalog catalog, String originalSql, LogicalToPhysicalSqlTranslator translator) {
+        this.translator = translator;
         this.catalog = catalog;
         sentinelPrefix = SqlTrees.unusedSentinel(originalSql, "CASCADA_SCOPED_SOURCE");
     }
@@ -41,16 +45,20 @@ final class ScopedLogicalSqlTranslator {
         }
         if (root instanceof SqlWith with) {
             Set<String> names = new HashSet<>(ctes);
+            var previousTimes = new HashMap<>(cteTimes);
             Map<String, RegisteredTable> previousMappings = new HashMap<>(wildcardRelations);
             for (SqlNode node : with.withList) {
                 SqlWithItem item = (SqlWithItem) node;
-                RegisteredTable passthrough = item.columnList == null ? passthroughTable(item.query) : null;
+                RegisteredTable passthrough = item.columnList == null ? passthroughTable(item.query, names) : null;
                 item.setOperand(2, query(item.query, names, parents));
+                cteTimes.put(key(item.name.getSimple()), item.columnList == null ? outputTimes(item.query) : Set.of());
                 names.add(key(item.name.getSimple()));
                 wildcardRelations.remove(key(item.name.getSimple()));
                 if (passthrough != null) wildcardRelations.put(key(item.name.getSimple()), passthrough);
             }
             with.setOperand(1, query(with.body, names, parents));
+            cteTimes.clear();
+            cteTimes.putAll(previousTimes);
             wildcardRelations.clear();
             wildcardRelations.putAll(previousMappings);
             translated.add(with);
@@ -122,6 +130,9 @@ final class ScopedLogicalSqlTranslator {
         if (select.getHaving() != null) select.setHaving(select.getHaving().accept(resolver));
         // JOIN conditions live in FROM and must use this scope's bindings, not those of an inner SELECT.
         if (select.getFrom() != null) select.setFrom(select.getFrom().accept(resolver));
+        Set<String> times = sourceTimes(select.getFrom(), sources);
+        translator.applyTimeBucketingIfGrouped(select, times);
+        projectedTimes.put(select, rawTimeProjections(select, times));
         translated.add(select);
         if (order == null) {
             if (select.getOrderList() != null) select.setOrderBy((SqlNodeList) select.getOrderList().accept(resolver));
@@ -131,6 +142,39 @@ final class ScopedLogicalSqlTranslator {
                 (SqlNodeList) order.orderList.accept(resolver), order.offset, order.fetch);
         translated.add(result);
         return result;
+    }
+
+    private Set<String> outputTimes(SqlNode query) {
+        if (query instanceof SqlOrderBy order) return outputTimes(order.query);
+        if (query instanceof SqlWith with) return outputTimes(with.body);
+        return projectedTimes.getOrDefault(query, Set.of());
+    }
+
+    private Set<String> sourceTimes(SqlNode from, Map<String, RegisteredTable> sources) {
+        if (sources.size() != 1 || from instanceof SqlJoin) return Set.of();
+        if (from instanceof SqlCall call && call.getKind() == SqlKind.AS && call.operandCount() > 2) return Set.of();
+        RegisteredTable table = sources.values().iterator().next();
+        if (table != null) return table.physicalTimeColumns();
+        SqlNode relation = SqlTrees.stripAlias(from);
+        if (relation instanceof SqlIdentifier id && id.isSimple()) {
+            return cteTimes.getOrDefault(key(id.getSimple()), Set.of());
+        }
+        return outputTimes(relation);
+    }
+
+    // Only raw columns carry time lineage. A computed label or an already bucketed
+    // projection must not acquire a new grouping step in an outer query.
+    private static Set<String> rawTimeProjections(SqlSelect select, Set<String> times) {
+        if (times.isEmpty()) return Set.of();
+        Set<String> outputs = new HashSet<>();
+        for (SqlNode item : select.getSelectList()) {
+            if (!(SqlTrees.unaliased(item) instanceof SqlIdentifier id)) continue;
+            if (id.isStar()) outputs.addAll(times);
+            else if (times.stream().anyMatch(SqlTrees.lastName(id)::equalsIgnoreCase)) {
+                outputs.add(SqlTrees.outputName(item));
+            }
+        }
+        return outputs;
     }
 
     private SqlNode source(SqlNode node, Set<String> ctes, Map<String, RegisteredTable> parents,
@@ -168,7 +212,7 @@ final class ScopedLogicalSqlTranslator {
             return alias == null ? SqlStdOperatorTable.AS.createCall(node.getParserPosition(), physical, binding)
                     : replaceAliasedSource((SqlCall) node, physical);
         }
-        RegisteredTable passthrough = passthroughTable(relation);
+        RegisteredTable passthrough = passthroughTable(relation, ctes);
         SqlNode nested = query(relation, ctes, parents);
         sources.put(key(alias == null ? "__derived" : alias.getSimple()), explicitColumns ? null : passthrough);
         return alias == null ? nested : replaceAliasedSource((SqlCall) node, nested);
@@ -180,16 +224,18 @@ final class ScopedLogicalSqlTranslator {
         return call.getOperator().createCall(call.getParserPosition(), operands);
     }
 
-    private RegisteredTable passthroughTable(SqlNode relation) {
+    private RegisteredTable passthroughTable(SqlNode relation, Set<String> ctes) {
         SqlNode root = relation instanceof SqlOrderBy order ? order.query : relation;
         if (!(root instanceof SqlSelect select) || select.getSelectList().size() != 1
                 || !(select.getSelectList().get(0) instanceof SqlIdentifier star) || !star.isStar()) return null;
         SqlNode source = SqlTrees.stripAlias(select.getFrom());
         if (source instanceof SqlIdentifier table && table.isSimple()) {
-            RegisteredTable inherited = wildcardRelations.get(key(table.getSimple()));
-            return inherited != null ? inherited : catalog.findByLogicalName(table.getSimple()).orElse(null);
+            // An explicitly projected CTE shadows the catalog even without a wildcard mapping.
+            String name = key(table.getSimple());
+            if (ctes.contains(name)) return wildcardRelations.get(name);
+            return catalog.findByLogicalName(table.getSimple()).orElse(null);
         }
-        return source == null ? null : passthroughTable(source);
+        return source == null ? null : passthroughTable(source, ctes);
     }
 
     private static String key(String value) { return value.toLowerCase(Locale.ROOT); }

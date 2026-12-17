@@ -43,7 +43,7 @@ public final class CubeSubsumptionPlanner {
                                                                           List<CachedShapeEntry> candidates) {
         return candidates.stream()
                 .filter(candidate -> subsumes(candidate.shape(), query))
-                .min(CubeShapeAnalysis.CHEAPEST_FIRST);
+                .min(CubeShapeAnalysis.preferenceFor(query));
     }
 
     public boolean subsumes(QueryShape candidate, QueryShape query) {

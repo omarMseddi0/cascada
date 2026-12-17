@@ -9,6 +9,7 @@ import com.cascada.cache.domain.models.cube.ExactCubeFragment;
 import com.cascada.cache.domain.models.cube.ExactCubeQuery;
 import com.cascada.cache.domain.models.cube.ExactCubeSource;
 import com.cascada.cache.domain.models.frame.ResultFrame;
+import com.cascada.cache.domain.models.key.CacheKeyFactory;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
 import com.cascada.cache.domain.models.query.ExactCubePlan;
 import com.cascada.cache.domain.models.query.ExactCubeTrace;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 import java.util.stream.IntStream;
@@ -96,7 +98,11 @@ public final class ExactCubeExecution {
         if (rejection.isPresent()) {
             return direct(physicalSql, rejection.orElseThrow(), List.of(), List.of(), 0);
         }
-        return executeObserved(physicalSql, query, population, ordinaryRoute);
+        var hash = certifiedSource.flatMap(binding -> canonical).map(ordinary::queryHash);
+        Predicate<ExactCubeFragment> own = hash.isEmpty() ? fragment -> false : fragment ->
+                fragment.bucketKey().equals(CacheKeyFactory.buildCertifiedBucketKey(hash.orElseThrow(),
+                        fragment.interval().start(), bucketSeconds, fragment.sourceCertificate()));
+        return executeObserved(physicalSql, query, population, ordinaryRoute, own);
     }
 
     private static QueryResult executeOrdinaryRoute(String reason, Supplier<QueryResult> ordinaryRoute) {
@@ -108,7 +114,7 @@ public final class ExactCubeExecution {
     }
 
     private QueryResult executeObserved(String physicalSql, ExactCubeQuery query, CubePopulation population,
-                                        Supplier<QueryResult> ordinaryRoute) {
+                                        Supplier<QueryResult> ordinaryRoute, Predicate<ExactCubeFragment> own) {
         var reads = new ArrayList<ExactCubeFragment>();
         var submitted = new ArrayList<String>();
         long planningStarted = System.nanoTime();
@@ -128,12 +134,12 @@ public final class ExactCubeExecution {
                     || !ExactCubePlanChecker.compatible(query, population, fragment, bucketSeconds));
             var certificates = certificates(population, candidates);
             candidates.removeIf(fragment -> !fragment.sourceCertificate().equals(certificates.get(fragment.interval())));
-            var selectedPlan = ExactCubePlanner.select(query, population, candidates, bucketSeconds);
+            var selectedPlan = ExactCubePlanner.select(query, population, candidates, bucketSeconds, own);
             planningNanos = System.nanoTime() - planningStarted;
             if (selectedPlan.isPresent()) {
                 return compose(query, population, selectedPlan.get(), reads, submitted, planningNanos);
             }
-            routeReason = candidates.isEmpty() ? "no-manifest" : "no-beneficial-verified-cover";
+            routeReason = candidates.isEmpty() ? "no-manifest" : "no-complete-measure-coverage";
         } catch (Exception failure) {
             QueryCancellation.rethrowIfCancelled(failure);
             routeReason = "recovery:" + failure.getClass().getSimpleName();

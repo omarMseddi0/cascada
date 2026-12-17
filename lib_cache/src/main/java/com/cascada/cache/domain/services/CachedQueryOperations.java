@@ -4,6 +4,7 @@ import com.cascada.cache.domain.models.query.BucketSourceBinding;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
 import com.cascada.cache.domain.models.query.QueryResult;
 import com.cascada.cache.domain.ports.in.ExecuteCachedQueryUseCase;
+import com.cascada.identity.domain.models.QueryHash;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 
@@ -14,6 +15,8 @@ public interface CachedQueryOperations extends ExecuteCachedQueryUseCase {
     QueryResult executeCertified(CanonicalQueryObject query, BucketSourceBinding source);
 
     Optional<QueryResult> tryReadComplete(CanonicalQueryObject query, BucketSourceBinding source);
+
+    QueryHash queryHash(CanonicalQueryObject query);
 
     void observeDemand(CanonicalQueryObject query);
 

@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The shape lattice (plan Appendix J.2): bit-math candidate pre-filtering must agree with the exact
- * subsumption algebra — same winner as the planner's full scan, no false negatives, cheapest-first
+ * subsumption algebra — same winner as the planner's full scan, no false negatives, deterministic
  * ordering — while pruning everything the bitsets can prove impossible.
  */
 class ShapeLatticeIndexTest {
@@ -81,7 +81,26 @@ class ShapeLatticeIndexTest {
     }
 
     @Test
-    void candidatesComeBackCheapestRollUpFirst() {
+    void exactMatchesWinAndEquivalentRollupsDoNotDependOnRegistrationOrder() {
+        var byDevice = entry(Set.of("region", "device"), Set.of(), Set.of("SUM(bytes)"));
+        var byShop = entry(Set.of("region", "shop"), Set.of(), Set.of("SUM(bytes)"));
+        var exact = entry(Set.of("region"), Set.of(), Set.of("SUM(bytes)"));
+        var extra = entry(Set.of("region"), Set.of(), Set.of("SUM(bytes)", "COUNT(bytes)"));
+        for (var entries : List.of(List.of(byDevice, byShop), List.of(byShop, byDevice))) {
+            var index = new ShapeLatticeIndex();
+            entries.forEach(index::register);
+            assertThat(index.findBestSubsumer(exact.shape(), planner)).contains(byDevice);
+            assertThat(planner.findBestSubsumingCacheEntryForQuery(exact.shape(), entries)).contains(byDevice);
+            index.register(extra);
+            index.register(exact);
+            assertThat(index.candidatesFor(exact.shape()).getFirst()).isSameAs(exact);
+            assertThat(planner.findBestSubsumingCacheEntryForQuery(exact.shape(), List.of(extra, exact)))
+                    .contains(exact);
+        }
+    }
+
+    @Test
+    void candidatesComeBackWithNarrowerGroupingFirst() {
         CachedShapeEntry wide = entry(Set.of("appName", "deviceType", "region"), Set.of(), Set.of("SUM(bytes)"));
         CachedShapeEntry narrow = entry(Set.of("appName", "deviceType"), Set.of(), Set.of("SUM(bytes)"));
         ShapeLatticeIndex lattice = new ShapeLatticeIndex();

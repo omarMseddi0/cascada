@@ -38,10 +38,19 @@ final class CubeShapeAnalysis {
     private static final Pattern PROJECTION_ALIAS = Pattern.compile(
             "(?is)^.*?\\s+(?:AS\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s*$");
 
-    /** Fewest group-by columns first (the least regrouping), then the most already-applied filters. */
-    static final Comparator<CachedShapeEntry> CHEAPEST_FIRST = Comparator
-            .<CachedShapeEntry>comparingInt(entry -> entry.shape().groupBy().size())
-            .thenComparing(entry -> -entry.shape().filters().size());
+    /** Prefer an exact match. Break structural ties independently of catalog insertion order. */
+    static Comparator<CachedShapeEntry> preferenceFor(QueryShape query) {
+        Comparator<Set<String>> names = (a, b) -> a.equals(b) ? 0 : java.util.Arrays.compare(
+                a.stream().sorted().toArray(String[]::new), b.stream().sorted().toArray(String[]::new));
+        return Comparator.<CachedShapeEntry, Boolean>comparing(entry -> !entry.shape().equals(query))
+                .thenComparingInt(entry -> entry.shape().groupBy().size())
+                .thenComparingInt(entry -> -entry.shape().filters().size())
+                .thenComparing(entry -> entry.shape().groupBy(), names)
+                .thenComparing(entry -> entry.shape().filters(), names)
+                .thenComparing(entry -> entry.shape().aggregates(), names)
+                .thenComparing(entry -> entry.shape().projectionSignature(),
+                        (a, b) -> java.util.Arrays.compare(a.toArray(String[]::new), b.toArray(String[]::new)));
+    }
 
     private CubeShapeAnalysis() {
     }

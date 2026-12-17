@@ -26,8 +26,7 @@ import java.util.Optional;
  *         <li>"candidate group-by ⊇ query group-by" — {@code queryBits AND candidateBits == queryBits};</li>
  *         <li>"candidate filters ⊆ query filters" — {@code candidateBits AND NOT queryBits == ∅}.</li>
  *       </ul></li>
- *   <li>Surviving candidates come back ordered by Appendix I.4 cost (smallest group-by superset, then
- *       tightest filters) so the first exact-check winner is also the cheapest roll-up.</li>
+ *   <li>Surviving candidates use the same structural order as the full catalog lookup.</li>
  * </ul>
  *
  * <p>Correctness contract: the lattice is a <strong>pre-filter</strong>. It may return false
@@ -60,8 +59,7 @@ public final class ShapeLatticeIndex {
     }
 
     /**
-     * The candidates whose bitsets admit subsumption of {@code query}, cheapest roll-up first
-     * (Appendix I.4: fewest group-by columns, then most filters already applied).
+     * Return structurally compatible candidates with exact matches first.
      */
     public synchronized List<CachedShapeEntry> candidatesFor(QueryShape query) {
         BitSet queryGroupByBits = new BitSet();
@@ -89,13 +87,13 @@ public final class ShapeLatticeIndex {
                 admitted.add(shape);
             }
         }
-        admitted.sort(Comparator.comparing(IndexedShape::entry, CubeShapeAnalysis.CHEAPEST_FIRST));
+        admitted.sort(Comparator.comparing(IndexedShape::entry, CubeShapeAnalysis.preferenceFor(query)));
         return admitted.stream().map(IndexedShape::entry).toList();
     }
 
     /**
      * The full lookup: bit-math pre-filter, then the exact subsumption algebra on the (few)
-     * survivors. Returns the cheapest exact subsumer, mirroring
+     * survivors. Returns the preferred verified shape, mirroring
      * {@link CubeSubsumptionPlanner#findBestSubsumingCacheEntryForQuery} at lattice speed.
      */
     public Optional<CachedShapeEntry> findBestSubsumer(QueryShape query, CubeSubsumptionPlanner planner) {

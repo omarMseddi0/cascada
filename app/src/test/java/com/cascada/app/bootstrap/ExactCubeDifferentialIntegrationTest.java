@@ -362,6 +362,28 @@ class ExactCubeDifferentialIntegrationTest {
         }
     }
 
+    @Test void prefersOwnBucketAndNeverScansAcrossAnIsolatedCompatibleDay() {
+        var query = aggregate("AVG", "region", 0, 5, "");
+        try (var engine = factory(SCOPE, true)) {
+            var own = warm(engine, query, 1, 2);
+            var wider = aggregate("AVG", "region, device", 0, 5, "");
+            warm(engine, wider, 1, 2);
+            var island = warm(engine, wider, 3, 4);
+            tracked.calls.clear();
+            var answer = engine.executeLogicalQueryUseCase().query(query);
+            check(query, false, answer, "exact-cube");
+            var trace = answer.exactCubeTrace();
+            assertThat(trace.fragments()).extracting(ExactCubeFragment::bucketKey)
+                    .containsExactly(own.getFirst(), island.getFirst());
+            assertThat(trace.residualSql()).hasSize(3);
+            for (int i = 0; i < 3; i++) {
+                long start = 2 * i * DAY;
+                assertThat(trace.residualSql().get(i)).contains("`ts` >= " + start, "`ts` < " + (start + DAY));
+            }
+            assertThat(tracked.calls).containsExactlyElementsOf(trace.residualSql());
+        }
+    }
+
     @Test void countOnlyStateCannotSupplySumOrAverage() {
         try (var engine = factory(SCOPE, true)) {
             var entry = engine.executeLogicalQueryUseCase();

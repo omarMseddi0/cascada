@@ -27,15 +27,16 @@ final class ExactCubePlannerTest {
                     Map.of("region", CubeColumnType.STRING, "device", CubeColumnType.LONG), true), "ts", "", "amount");
     private static final CubeInterval WINDOW = new CubeInterval(0, 9);
 
-    @Test void isolatedIslandDoesNotSplitAScanWhenTwoJobsCostMore() {
+    @Test void isolatedCachedBucketSplitsPhysicalScansEvenForLargePayloads() {
         var grain = List.of("region");
         var both = Set.of(SUM, COUNT);
         var query = query(both, grain, new CubeInterval(0, 4));
-        var island = fragment("island", 1, 2, grain, both, 10);
+        var island = fragment("island", 1, 2, grain, both, Integer.MAX_VALUE);
         var last = fragment("last", 3, 4, grain, both, 10);
         var plan = ExactCubePlanner.select(query, POPULATION, List.of(island, last), 1).orElseThrow();
         assertThat(plan.covers().get(SUM)).containsExactly(
-                new CubeCoverEdge(new CubeInterval(0, 3), null), new CubeCoverEdge(last.interval(), last));
+                new CubeCoverEdge(new CubeInterval(0, 1), null), new CubeCoverEdge(island.interval(), island),
+                new CubeCoverEdge(new CubeInterval(2, 3), null), new CubeCoverEdge(last.interval(), last));
         assertThat(plan.covers().get(COUNT)).isEqualTo(plan.covers().get(SUM));
     }
 
@@ -55,7 +56,7 @@ final class ExactCubePlannerTest {
         assertThat(plan.covers().get(SUM)).filteredOn(edge -> edge.fragment() == null).hasSize(512);
     }
 
-    @Test void independentCoverageAndSharedReadPricing() {
+    @Test void independentCoverageAndSharedReadReuse() {
         var sum = fragment("sum", 0, 6, List.of("region", "device"), Set.of(SUM), 80);
         var count = fragment("count", 0, 9, List.of("region"), Set.of(COUNT), 20);
         var query = query(Set.of(SUM, COUNT), List.of("region"), WINDOW);
@@ -120,13 +121,10 @@ final class ExactCubePlannerTest {
                             List.of("region"), Set.of(SUM), random.nextInt(1, 1000)));
                 }
             }
-            double optimal = exhaustive(candidates, 0, false);
-            var result = ExactCubePlanner.select(query, POPULATION, candidates, 1);
-            double actual = result.map(selected -> selected.covers().get(SUM).stream().mapToDouble(edge ->
-                    edge.fragment() == null ? 1 + edge.interval().end() - edge.interval().start()
-                            : cacheCost(edge.fragment())).sum()).orElse(5.0);
-            assertThat(actual).as("oracle iteration %d", iteration).isCloseTo(optimal,
-                    org.assertj.core.data.Offset.offset(0.000000001));
+            long expected = exhaustive(candidates, 0);
+            long actual = ExactCubePlanner.select(query, POPULATION, candidates, 1)
+                    .map(plan -> missing(plan.covers().get(SUM))).orElse(4L);
+            assertThat(actual).as("oracle iteration %d", iteration).isEqualTo(expected);
         }
     }
 
@@ -148,17 +146,16 @@ final class ExactCubePlannerTest {
                 int bytes = 1 + ((layout * 19 + i * 3) % 23) * 851_447;
                 fragments.add(fragment("f-" + i, interval.start(), interval.end(), List.of("region"), measures, bytes));
             }
-            double expected = 4.0;
+            long expected = 3;
             for (var first : allCovers(fragments, SUM, 0)) {
                 for (var second : allCovers(fragments, COUNT, 0)) {
-                    expected = Math.min(expected, coverCost(first, second));
+                    expected = Math.min(expected, uncoveredDays(first, second));
                 }
             }
             var plan = ExactCubePlanner.select(query, POPULATION, fragments, 1);
-            double actual = plan.map(selected -> coverCost(selected.covers().get(SUM), selected.covers().get(COUNT)))
-                    .orElse(4.0);
-            assertThat(actual).as("catalog %s", layout).isCloseTo(expected,
-                    org.assertj.core.data.Offset.offset(0.000000001));
+            long actual = plan.map(selected -> uncoveredDays(selected.covers().get(SUM), selected.covers().get(COUNT)))
+                    .orElse(3L);
+            assertThat(actual).as("catalog %s", layout).isEqualTo(expected);
         }
     }
 
@@ -183,11 +180,21 @@ final class ExactCubePlannerTest {
         return covers;
     }
 
-    private static double coverCost(List<CubeCoverEdge> first, List<CubeCoverEdge> second) {
-        var edges = new java.util.HashSet<>(first);
-        edges.addAll(second);
-        return edges.stream().mapToDouble(edge -> edge.fragment() == null
-                ? 1 + edge.interval().end() - edge.interval().start() : cacheCost(edge.fragment())).sum();
+    private static long missing(List<CubeCoverEdge> edges) {
+        return edges.stream().filter(edge -> edge.fragment() == null)
+                .mapToLong(edge -> edge.interval().end() - edge.interval().start()).sum();
+    }
+
+    // Independent oracle for a three-day window. Any missing ingredient requires a scan.
+    private static long uncoveredDays(List<CubeCoverEdge> first, List<CubeCoverEdge> second) {
+        var days = new java.util.HashSet<Long>();
+        for (var cover : List.of(first, second)) {
+            for (var edge : cover) {
+                if (edge.fragment() != null) continue;
+                for (long day = edge.interval().start(); day < edge.interval().end(); day++) days.add(day);
+            }
+        }
+        return days.size();
     }
 
     @Test void simultaneousAndSeparateMeasuresMatchEveryCoverAcrossThreeDays() {
@@ -202,16 +209,15 @@ final class ExactCubePlannerTest {
                 int bytes = 1 + ((layout * 17 + bit * 7) % 23) * 650_003;
                 candidates.add(fragment("f" + bit, day, day + 1, grain, measures.get(bit % 3), bytes));
             }
-            double expected = 4.0;
+            long expected = 3;
             for (var sums : allCovers(candidates, SUM, 0)) {
                 for (var counts : allCovers(candidates, COUNT, 0)) {
-                    expected = Math.min(expected, coverCost(sums, counts));
+                    expected = Math.min(expected, uncoveredDays(sums, counts));
                 }
             }
             var actual = ExactCubePlanner.select(query, POPULATION, candidates, 1)
-                    .map(plan -> coverCost(plan.covers().get(SUM), plan.covers().get(COUNT))).orElse(4.0);
-            assertThat(actual).as("catalog %s", layout).isCloseTo(expected,
-                    org.assertj.core.data.Offset.offset(0.000000001));
+                    .map(plan -> uncoveredDays(plan.covers().get(SUM), plan.covers().get(COUNT))).orElse(3L);
+            assertThat(actual).as("catalog %s", layout).isEqualTo(expected);
         }
     }
 
@@ -249,25 +255,27 @@ final class ExactCubePlannerTest {
         assertThat(plan.covers().get(SUM).stream().map(CubeCoverEdge::fragment)).containsExactlyElementsOf(candidates);
     }
 
-    private static double exhaustive(List<ExactCubeFragment> candidates, long start, boolean previousResidual) {
+    private static long exhaustive(List<ExactCubeFragment> candidates, long start) {
         if (start == 4) return 0;
-        double best = Double.POSITIVE_INFINITY;
+        long best = 1 + exhaustive(candidates, start + 1);
         for (var candidate : candidates) {
-            if (candidate.interval().start() == start) {
-                best = Math.min(best, cacheCost(candidate) + exhaustive(candidates, candidate.interval().end(), false));
-            }
-        }
-        if (!previousResidual) {
-            for (long end = start + 1; end <= 4; end++) {
-                best = Math.min(best, 1 + end - start + exhaustive(candidates, end, true));
-            }
+            if (candidate.interval().start() == start)
+                best = Math.min(best, exhaustive(candidates, candidate.interval().end()));
         }
         return best;
     }
 
-    private static double cacheCost(ExactCubeFragment fragment) {
-        return 0.02 + fragment.decodedBytes() / (8.0 * 1024 * 1024)
-                + fragment.compressedBytes() / (64.0 * 1024 * 1024) + fragment.rows() / 1_000_000.0;
+    @Test void ownBucketWinsIndependentlyOfPayloadSizeAndDiscoveryOrder() {
+        var grain = List.of("region");
+        var query = query(Set.of(SUM), grain, WINDOW);
+        var own = fragment("z", 0, 9, grain, Set.of(SUM), Integer.MAX_VALUE);
+        var other = fragment("a", 0, 9, grain, Set.of(SUM), 1);
+        for (var input : List.of(List.of(own, other), List.of(other, own))) {
+            var plan = ExactCubePlanner.select(query, POPULATION, input, 1, own::equals).orElseThrow();
+            assertThat(plan.covers().get(SUM)).containsExactly(new CubeCoverEdge(WINDOW, own));
+            assertThat(ExactCubePlanner.select(query, POPULATION, input, 1).orElseThrow()
+                    .covers().get(SUM)).containsExactly(new CubeCoverEdge(WINDOW, other));
+        }
     }
 
     private static ExactCubeQuery query(Set<CubeMeasure> measures, List<String> grain, CubeInterval interval) {

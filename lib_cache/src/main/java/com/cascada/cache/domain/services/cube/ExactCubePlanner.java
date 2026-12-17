@@ -16,242 +16,186 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 
-/** Finds the cheapest cover, pricing a shared read or scan once when the two covers advance together. */
+/** Maximize time completely covered by cache, then same-query coverage, then minimize payload reads. */
 public final class ExactCubePlanner {
     private ExactCubePlanner() {}
 
     public static Optional<ExactCubePlan> select(ExactCubeQuery query, CubePopulation population,
                                                  List<ExactCubeFragment> candidates, long bucketSeconds) {
-        var requiredMeasures = query.measures().stream().sorted().toList();
-        if (requiredMeasures.isEmpty()) {
-            return Optional.empty();
-        }
-        long end = query.interval().end();
-        var intervalBoundaries = new TreeSet<Long>();
-        intervalBoundaries.add(end);
+        return select(query, population, candidates, bucketSeconds, fragment -> false);
+    }
 
-        // Equal measure sets over the same interval can use the cheapest verified fragment.
-        // Keep distinct measure sets so a shared read is still available to the optimizer.
-        var fragmentsByStart = new HashMap<Long, Map<CubeInterval, Map<Set<CubeMeasure>, ExactCubeFragment>>>();
+    static Optional<ExactCubePlan> select(ExactCubeQuery query, CubePopulation population,
+                                          List<ExactCubeFragment> candidates, long bucketSeconds,
+                                          Predicate<ExactCubeFragment> own) {
+        var required = query.measures().stream().sorted().toList();
+        if (required.isEmpty()) return Optional.empty();
+        var order = Comparator.<ExactCubeFragment, Boolean>comparing(own::test).reversed()
+                .thenComparing(f -> !f.population().equals(population))
+                .thenComparingInt(f -> f.grain().size())
+                .thenComparing(ExactCubeFragment::bucketKey)
+                .thenComparing(ExactCubeFragment::generation);
+        var groups = new LinkedHashMap<CubeInterval, Map<Set<CubeMeasure>, ExactCubeFragment>>();
         var standalone = EnumSet.noneOf(CubeMeasure.class);
         for (var fragment : candidates) {
             QueryCancellation.requireCurrentActive();
-            if (!ExactCubePlanChecker.compatible(query, population, fragment, bucketSeconds)
-                    || Collections.disjoint(fragment.measures(), query.measures())) {
-                continue;
-            }
+            if (Collections.disjoint(fragment.measures(), query.measures())
+                    || !ExactCubePlanChecker.compatible(query, population, fragment, bucketSeconds)) continue;
             if (fragment.measures().size() == 1) standalone.addAll(fragment.measures());
-            var interval = fragment.interval();
-            intervalBoundaries.add(interval.start());
-            intervalBoundaries.add(interval.end());
-            fragmentsByStart.computeIfAbsent(interval.start(), ignored -> new HashMap<>())
-                    .computeIfAbsent(interval, ignored -> new HashMap<>())
+            groups.computeIfAbsent(fragment.interval(), ignored -> new LinkedHashMap<>())
                     .merge(fragment.measures(), fragment,
-                            (existing, candidate) -> fragmentCost(existing) <= fragmentCost(candidate)
-                                    ? existing : candidate);
+                            (a, b) -> a == b || order.compare(a, b) <= 0 ? a : b);
         }
-        if (fragmentsByStart.isEmpty()) {
-            return Optional.empty();
+        // A COUNT-only bucket cannot save a scan for AVG unless SUM is also available.
+        boolean independent = required.size() == 2 && standalone.containsAll(required);
+        var starts = new TreeMap<Long, List<ExactCubeFragment>>();
+        boolean singleBucketLayout = !independent;
+        for (var entry : groups.entrySet()) {
+            var interval = entry.getKey();
+            for (var fragment : entry.getValue().values()) {
+                if (!independent && !fragment.measures().containsAll(required)) continue;
+                if (interval.end() - interval.start() != bucketSeconds) singleBucketLayout = false;
+                starts.computeIfAbsent(interval.start(), ignored -> new ArrayList<>()).add(fragment);
+            }
         }
+        if (starts.isEmpty()) return Optional.empty();
+        starts.values().forEach(list -> list.sort(order));
 
-        // If either measure is only available in shared reads, its cheapest
-        // cover supplies the other measure at no additional cost.
-        // With no interior boundary, a scan for one measure can supply both.
-        // Merge overlapping scans and drop the now redundant reads. Every remaining
-        // interval then uses either one shared fragment or two independent fragments.
-        if (requiredMeasures.size() == 1 || !standalone.containsAll(requiredMeasures)
-                || fragmentsByStart.values().stream().flatMap(byInterval -> byInterval.keySet().stream())
-                        .allMatch(interval -> intervalBoundaries.higher(interval.start()) == interval.end())) {
-            return sharedCover(query, population, bucketSeconds, requiredMeasures, intervalBoundaries, fragmentsByStart);
+        if (singleBucketLayout) {
+            var plan = alignedBuckets(query.interval(), starts, required);
+            return ExactCubePlanChecker.valid(query, population, plan, bucketSeconds)
+                    ? Optional.of(plan) : Optional.empty();
         }
-        long start = query.interval().start();
-        var initial = new CubeCoverStep(new CubeCoverPosition(start, start), null, null, 0);
-        var cheapestStepByPosition = new HashMap<CubeCoverPosition, CubeCoverStep>();
-        var queue = new PriorityQueue<>(Comparator.comparingDouble(CubeCoverStep::cost));
-        cheapestStepByPosition.put(initial.position(), initial);
-        queue.add(initial);
-        double directCost = scanCost(query.interval(), bucketSeconds);
-        while (!queue.isEmpty()) {
-            QueryCancellation.requireCurrentActive();
-            var step = queue.remove();
-            var position = step.position();
-            if (cheapestStepByPosition.get(position) != step) {
-                continue;
-            }
-            long firstCursor = position.first();
-            long secondCursor = position.second();
-            if (firstCursor == end && secondCursor == end) {
-                var plan = materialize(step, requiredMeasures);
-                return ExactCubePlanChecker.valid(query, population, plan, bucketSeconds)
-                        ? Optional.of(plan) : Optional.empty();
-            }
-            long earlierCursor = Math.min(firstCursor, secondCursor);
-            for (var group : fragmentsByStart.getOrDefault(earlierCursor, Map.of()).values()) {
-                for (var fragment : group.values()) {
-                    advance(step, new CubeCoverEdge(fragment.interval(), fragment), requiredMeasures,
-                            fragmentCost(fragment), directCost, cheapestStepByPosition, queue);
-                }
-            }
-            for (long stop : intervalBoundaries.tailSet(earlierCursor, false)) {
-                var interval = new CubeInterval(earlierCursor, stop);
-                double cost = scanCost(interval, bucketSeconds);
-                if (step.cost() + cost >= directCost) {
-                    break;
-                }
-                advance(step, new CubeCoverEdge(interval, null), requiredMeasures,
-                        cost, directCost, cheapestStepByPosition, queue);
-            }
-        }
-        return Optional.empty();
-    }
-
-    /**
-     * Every scan costs one submission plus its width. Extending two scans to the
-     * same later endpoint adds the same cost to both, so only the best origin
-     * needs to survive. Keep every candidate read, including overlapping spans.
-     */
-    private static Optional<ExactCubePlan> sharedCover(
-            ExactCubeQuery query, CubePopulation population, long bucketSeconds,
-            List<CubeMeasure> required, TreeSet<Long> boundaries,
-            Map<Long, Map<CubeInterval, Map<Set<CubeMeasure>, ExactCubeFragment>>> fragments) {
-        long start = query.interval().start();
-        var initial = new CubeCoverStep(new CubeCoverPosition(start, start), null, null, 0);
-        var arrivals = new HashMap<Long, CubeCoverStep>();
-        CubeCoverStep scanOrigin = initial;
-        boundaries.add(start);
-        for (long point : boundaries) {
-            QueryCancellation.requireCurrentActive();
-            var best = point == start ? initial : arrivals.remove(point);
-            if (point != start) {
-                long origin = scanOrigin.position().first();
-                double distance = (double) (point - origin) / bucketSeconds;
-                double scanPrice = scanOrigin.cost() + (1 + distance);
-                if (best == null || scanPrice < best.cost()) {
-                    var scan = new CubeCoverEdge(new CubeInterval(origin, point), null);
-                    best = new CubeCoverStep(new CubeCoverPosition(point, point), scanOrigin, scan, scanPrice);
-                }
-                if (best.cost() < scanOrigin.cost() + distance) scanOrigin = best;
-            }
-            if (point == query.interval().end()) {
-                if (best.cost() >= scanCost(query.interval(), bucketSeconds)) return Optional.empty();
-                var plan = materialize(best, required);
-                return ExactCubePlanChecker.valid(query, population, plan, bucketSeconds)
-                        ? Optional.of(plan) : Optional.empty();
-            }
-            for (var group : fragments.getOrDefault(point, Map.of()).values()) {
-                if (required.size() == 2) {
-                    var first = group.get(Set.of(required.getFirst()));
-                    var second = group.get(Set.of(required.getLast()));
-                    if (first != null && second != null) {
-                        offerPair(arrivals, best, first, second);
-                    }
-                }
-                for (var fragment : group.values()) {
-                    if (!fragment.measures().containsAll(required)) continue;
-                    long end = fragment.interval().end();
-                    double cost = best.cost() + fragmentCost(fragment);
-                    var previous = arrivals.get(end);
-                    if (previous == null || cost < previous.cost()) {
-                        var read = new CubeCoverEdge(fragment.interval(), fragment);
-                        arrivals.put(end, new CubeCoverStep(new CubeCoverPosition(end, end), best, read, cost));
-                    }
-                }
-            }
-        }
-        throw new IllegalStateException("missing query endpoint");
-    }
-
-    private static void offerPair(Map<Long, CubeCoverStep> arrivals, CubeCoverStep origin,
-                                  ExactCubeFragment first, ExactCubeFragment second) {
-        var interval = first.interval();
-        long end = interval.end();
-        double firstCost = origin.cost() + fragmentCost(first);
-        double cost = firstCost + fragmentCost(second);
-        var previous = arrivals.get(end);
-        if (previous != null && previous.cost() <= cost) return;
-
-        var halfway = new CubeCoverStep(new CubeCoverPosition(end, interval.start()), origin,
-                new CubeCoverEdge(interval, first), firstCost);
-        arrivals.put(end, new CubeCoverStep(new CubeCoverPosition(end, end), halfway,
-                new CubeCoverEdge(interval, second), cost));
-    }
-
-    private static void advance(CubeCoverStep step, CubeCoverEdge edge, List<CubeMeasure> requiredMeasures,
-                                double edgeCost, double directCost,
-                                Map<CubeCoverPosition, CubeCoverStep> cheapestStepByPosition,
-                                PriorityQueue<CubeCoverStep> queue) {
-        double cost = step.cost() + edgeCost;
-        if (cost >= directCost) {
-            return;
-        }
-        var position = step.position();
-        long start = edge.interval().start();
-        long end = edge.interval().end();
-        var fragment = edge.fragment();
-        boolean first = position.first() == start
-                && (fragment == null || fragment.measures().contains(requiredMeasures.getFirst()));
-        boolean second = position.second() == start
-                && (fragment == null || fragment.measures().contains(requiredMeasures.getLast()));
-
-        // A shared edge can occur only when both paths are at its start. Advancing
-        // the earlier path first preserves the option to share at the next meeting point.
-        if (first) {
-            offer(new CubeCoverPosition(end, position.second()), step, edge, cost, cheapestStepByPosition, queue);
-        }
-        if (second) {
-            offer(new CubeCoverPosition(position.first(), end), step, edge, cost, cheapestStepByPosition, queue);
-        }
-        if (first && second) {
-            offer(new CubeCoverPosition(end, end), step, edge, cost, cheapestStepByPosition, queue);
-        }
-    }
-
-    private static void offer(CubeCoverPosition position, CubeCoverStep step, CubeCoverEdge edge, double cost,
-                              Map<CubeCoverPosition, CubeCoverStep> cheapestStepByPosition,
-                              PriorityQueue<CubeCoverStep> queue) {
-        var incumbent = cheapestStepByPosition.get(position);
-        if (incumbent != null && incumbent.cost() <= cost) {
-            return;
-        }
-        var next = new CubeCoverStep(position, step, edge, cost);
-        cheapestStepByPosition.put(position, next);
-        queue.add(next);
-    }
-
-    private static ExactCubePlan materialize(CubeCoverStep end, List<CubeMeasure> requiredMeasures) {
-        var first = new ArrayList<CubeCoverEdge>();
-        var second = new ArrayList<CubeCoverEdge>();
-        for (var step = end; step.previous() != null; step = step.previous()) {
-            var previous = step.previous().position();
-            if (step.position().first() != previous.first()) {
-                first.add(step.edge());
-            }
-            if (step.position().second() != previous.second()) {
-                second.add(step.edge());
-            }
-        }
+        var points = new TreeSet<>(starts.keySet());
+        points.add(query.interval().start());
+        points.add(query.interval().end());
+        groups.keySet().forEach(interval -> points.add(interval.end()));
+        var best = independent ? independentCover(points, starts, required, own) : sharedCover(points, starts, own);
+        if (best.coveredSeconds() == 0) return Optional.empty();
         var covers = new EnumMap<CubeMeasure, List<CubeCoverEdge>>(CubeMeasure.class);
-        covers.put(requiredMeasures.getFirst(), List.copyOf(first.reversed()));
-        if (requiredMeasures.size() == 2) {
-            covers.put(requiredMeasures.getLast(), List.copyOf(second.reversed()));
+        covers.put(required.getFirst(), cover(best, query.interval(), true));
+        if (required.size() == 2) covers.put(required.getLast(), cover(best, query.interval(), false));
+        var plan = new ExactCubePlan(Map.copyOf(covers));
+        return ExactCubePlanChecker.valid(query, population, plan, bucketSeconds)
+                ? Optional.of(plan) : Optional.empty();
+    }
+
+    // Every candidate here is one aligned, complete bucket supplying all requested measures.
+    // Distinct starts cannot overlap, so each decision is local to that bucket.
+    private static ExactCubePlan alignedBuckets(CubeInterval window,
+            TreeMap<Long, List<ExactCubeFragment>> starts, List<CubeMeasure> required) {
+        var edges = new ArrayList<CubeCoverEdge>();
+        long cursor = window.start();
+        for (var choices : starts.values()) {
+            QueryCancellation.requireCurrentActive();
+            var winner = choices.getFirst();
+            var interval = winner.interval();
+            if (cursor < interval.start()) edges.add(new CubeCoverEdge(new CubeInterval(cursor, interval.start()), null));
+            edges.add(new CubeCoverEdge(interval, winner));
+            cursor = interval.end();
         }
+        if (cursor < window.end()) edges.add(new CubeCoverEdge(new CubeInterval(cursor, window.end()), null));
+        var shared = List.copyOf(edges);
+        var covers = new EnumMap<CubeMeasure, List<CubeCoverEdge>>(CubeMeasure.class);
+        required.forEach(measure -> covers.put(measure, shared));
         return new ExactCubePlan(Map.copyOf(covers));
     }
 
-    // Relative to the fixed cost of submitting one Spark scan.
-    private static double fragmentCost(ExactCubeFragment fragment) {
-        return 0.02 + fragment.compressedBytes() / (64.0 * 1024 * 1024)
-                + fragment.decodedBytes() / (8.0 * 1024 * 1024) + fragment.rows() / 1_000_000.0;
+    // Production SUM and AVG payloads have supporting counts. With shared reads,
+    // jump straight to each endpoint, carrying the best preceding plan across gaps.
+    private static CubeCoverStep sharedCover(TreeSet<Long> points, Map<Long, List<ExactCubeFragment>> starts,
+                                              Predicate<ExactCubeFragment> own) {
+        var arrivals = new HashMap<Long, CubeCoverStep>();
+        var best = new CubeCoverStep(null, null, null, 0, 0, 0);
+        for (long point : points) {
+            QueryCancellation.requireCurrentActive();
+            var arrival = arrivals.remove(point);
+            if (arrival != null && arrival.preferredTo(best)) best = arrival;
+            for (var fragment : starts.getOrDefault(point, List.of())) {
+                long end = fragment.interval().end();
+                long duration = end - point;
+                var step = new CubeCoverStep(best, fragment, fragment, best.coveredSeconds() + duration,
+                        best.ownSeconds() + (own.test(fragment) ? duration : 0), best.reads() + 1);
+                if (step.preferredTo(arrivals.get(end))) arrivals.put(end, step);
+            }
+        }
+        return best;
     }
 
-    private static double scanCost(CubeInterval interval, long bucketSeconds) {
-        return 1 + (double) (interval.end() - interval.start()) / bucketSeconds;
+    // Independent measures may occupy different spans. At each boundary only
+    // their two occupied endpoints constrain the remaining choices.
+    private static CubeCoverStep independentCover(TreeSet<Long> points, Map<Long, List<ExactCubeFragment>> starts,
+                                                  List<CubeMeasure> required, Predicate<ExactCubeFragment> own) {
+        long point = points.first();
+        var plans = new LinkedHashMap<CubeCoverPosition, CubeCoverStep>();
+        plans.put(new CubeCoverPosition(point, point), new CubeCoverStep(null, null, null, 0, 0, 0));
+        List<ExactCubeFragment> occupied = Collections.singletonList(null);
+        for (long next : points.tailSet(point, false)) {
+            QueryCancellation.requireCurrentActive();
+            var choices = starts.getOrDefault(point, List.of());
+            var first = options(choices, required.getFirst());
+            var second = options(choices, required.getLast());
+            var arrivals = new LinkedHashMap<CubeCoverPosition, CubeCoverStep>();
+            for (var entry : plans.entrySet()) {
+                var position = entry.getKey();
+                for (var a : position.first() == point ? first : occupied) {
+                    QueryCancellation.requireCurrentActive();
+                    for (var b : position.second() == point ? second : occupied) {
+                        advance(arrivals, position, entry.getValue(), point, next, a, b, own);
+                    }
+                }
+            }
+            plans = arrivals;
+            point = next;
+        }
+        return plans.get(new CubeCoverPosition(point, point));
+    }
+
+    private static List<ExactCubeFragment> options(List<ExactCubeFragment> choices, CubeMeasure measure) {
+        var options = new ArrayList<ExactCubeFragment>();
+        options.add(null); // No new read at this boundary.
+        for (var fragment : choices) {
+            if (fragment.measures().contains(measure)) options.add(fragment);
+        }
+        return options;
+    }
+
+    private static void advance(Map<CubeCoverPosition, CubeCoverStep> arrivals, CubeCoverPosition position,
+                                CubeCoverStep previous, long point, long next,
+                                ExactCubeFragment first, ExactCubeFragment second, Predicate<ExactCubeFragment> own) {
+        long a = first == null ? position.first() : first.interval().end();
+        long b = second == null ? position.second() : second.interval().end();
+        long covered = a >= next && b >= next ? next - point : 0;
+        long sameQuery = first != null && first == second && own.test(first) ? a - point : 0;
+        int reads = (first == null ? 0 : 1) + (second == null || second == first ? 0 : 1);
+        var step = new CubeCoverStep(previous, first, second, previous.coveredSeconds() + covered,
+                previous.ownSeconds() + sameQuery, previous.reads() + reads);
+        var arrival = new CubeCoverPosition(Math.max(next, a), Math.max(next, b));
+        if (step.preferredTo(arrivals.get(arrival))) arrivals.put(arrival, step);
+    }
+
+    /** Emit one residual for each maximal gap, including partial endpoints. */
+    private static List<CubeCoverEdge> cover(CubeCoverStep best, CubeInterval window, boolean first) {
+        var edges = new ArrayList<CubeCoverEdge>();
+        long end = window.end();
+        for (var step = best; step != null; step = step.previous()) {
+            var fragment = first ? step.first() : step.second();
+            if (fragment == null) continue;
+            var interval = fragment.interval();
+            if (interval.end() < end) edges.add(new CubeCoverEdge(new CubeInterval(interval.end(), end), null));
+            edges.add(new CubeCoverEdge(interval, fragment));
+            end = interval.start();
+        }
+        if (window.start() < end) edges.add(new CubeCoverEdge(new CubeInterval(window.start(), end), null));
+        return List.copyOf(edges.reversed());
     }
 }

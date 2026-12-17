@@ -94,7 +94,8 @@ public final class ExecuteCachedQueryService implements CachedQueryOperations {
         return safetyRuleRegistry.findAllBypassReasons(query, cacheConfiguration).isEmpty();
     }
 
-    private QueryHash queryHash(CanonicalQueryObject canonicalObject) {
+    @Override
+    public QueryHash queryHash(CanonicalQueryObject canonicalObject) {
         return queryHashGenerator.generateQueryHash(canonicalObject, cacheConfiguration.fixedStepSeconds());
     }
 

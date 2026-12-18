@@ -1,5 +1,6 @@
 package com.cascada.cache.domain.services.query;
 
+import com.cascada.cache.domain.ports.in.CachedQueryOperations;
 import com.cascada.cache.domain.ports.in.RecordQueryDemandUseCase;
 import com.cascada.cache.domain.ports.out.QueryExecutorPort;
 import com.cascada.cache.domain.models.query.QueryResult;

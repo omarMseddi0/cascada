@@ -1,5 +1,6 @@
 package com.cascada.cache.architecture;
 
+import com.cascada.cache.domain.ports.in.ExecuteCachedQueryUseCase;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -54,6 +55,13 @@ class HexagonalLayeringArchitectureTest {
                 .should().beInterfaces()
                 .because("a port declares a contract; anything concrete belongs in service/ or adapter/")
                 .check(moduleClasses);
+    }
+
+    @Test
+    void cachedQueryContractsLiveWithInboundPorts() {
+        classes().that().areInterfaces().and().areAssignableTo(ExecuteCachedQueryUseCase.class)
+                .should().resideInAPackage("com.cascada.cache.domain.ports.in")
+                .check(domainClasses);
     }
 
     /** The domain must not depend on frameworks, SQL libraries, or database APIs. */

@@ -1,5 +1,6 @@
 package com.cascada.cache.domain.services.query;
 
+import com.cascada.cache.domain.ports.in.CachedQueryOperations;
 import com.cascada.cache.domain.ports.in.ExecuteCachedQueryUseCase;
 import com.cascada.cache.domain.ports.in.ExecuteLogicalQueryUseCase;
 import com.cascada.cache.domain.ports.out.LogicalSqlTranslatorPort;

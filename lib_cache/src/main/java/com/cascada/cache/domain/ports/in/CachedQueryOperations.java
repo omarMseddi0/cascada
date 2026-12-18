@@ -1,9 +1,8 @@
-package com.cascada.cache.domain.services.query;
+package com.cascada.cache.domain.ports.in;
 
 import com.cascada.cache.domain.models.query.BucketSourceBinding;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
 import com.cascada.cache.domain.models.query.QueryResult;
-import com.cascada.cache.domain.ports.in.ExecuteCachedQueryUseCase;
 import com.cascada.identity.domain.models.QueryHash;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;

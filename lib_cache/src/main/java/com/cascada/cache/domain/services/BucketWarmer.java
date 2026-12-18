@@ -11,6 +11,7 @@ import com.cascada.cache.domain.ports.out.CoverageIndexPort;
 import com.cascada.cache.domain.ports.out.GapQueryRewriterPort;
 import com.cascada.cache.domain.ports.out.QueryExecutorPort;
 import com.cascada.cache.domain.services.cube.CertifiedBucketWarming;
+import com.cascada.cache.domain.services.merge.SparkAverage;
 import com.cascada.identity.domain.models.QueryHash;
 import java.util.ConcurrentModificationException;
 import java.util.List;
@@ -91,6 +92,7 @@ final class BucketWarmer {
             }
             return false;
         }
+        frame = SparkAverage.compactBucket(frame);
         if (generation.isPresent()) {
             boolean indexed = certification.filter(bucket -> bucket.cubeBinding().isPresent()).isPresent();
             boolean stored = indexed

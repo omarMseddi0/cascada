@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
  *
  * <p><b>This class is now only mechanics.</b> It receives already-rendered YAML documents plus resource
  * coordinates and performs I/O. It no longer renders manifests, and it no longer decides <em>what</em> a
- * stop or a restart means — that moved to {@code application.service.ClusterLifecycleService}. The split
+ * stop or a restart means — that moved to {@code com.cascada.fabric.domain.services.ClusterLifecycleService}. The split
  * is why the lifecycle rules ("stop is a scale-to-zero, not a delete") are now testable with a plain
  * fake, while only this class needs a mock API server.
  *

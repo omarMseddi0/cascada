@@ -165,4 +165,23 @@ class SqlCorrectnessRegressionTest {
         assertThat(result).contains("AS BIGINT) ts");
         assertThat(factory.canonicalize(result).logicSignature()).isEmpty();
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ROLLUP(ts)", "CUBE(ts)", "GROUPING SETS ((ts), ())"})
+    void nestedGroupingSetsArePreservedInStorageAndGapWindows(String grouping) {
+        String sql = "SELECT country,SUM(z) AS v FROM (SELECT country,ts,SUM(bytes) AS z FROM traffic "
+                + "WHERE ts>=0 AND ts<172800 GROUP BY country," + grouping + ") q GROUP BY country";
+        var nested = factory.canonicalize(sql);
+        var simple = factory.canonicalize("SELECT country,SUM(bytes) AS v FROM traffic "
+                + "WHERE ts>=0 AND ts<172800 GROUP BY country");
+        var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator();
+        assertThat(hash.generateQueryHash(nested)).isNotEqualTo(hash.generateQueryHash(simple));
+        var builder = new GapQueryBuilder("ts", 86400);
+        var gap = new GapPlan(Optional.empty(), List.of(86400L), Optional.empty());
+        for (var rewritten : List.of(builder.buildGapQuery(nested.physicalSql(), gap),
+                builder.buildStorageQuery(nested.physicalSql(), gap, 300))) {
+            assertThat(rewritten).contains("SUM(z)", "SUM(bytes)", "ts >= 86400", "ts <= 172799",
+                    grouping.substring(0, grouping.indexOf('(')).trim());
+        }
+    }
 }

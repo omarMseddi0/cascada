@@ -48,3 +48,5 @@ __pycache__/
 # Local benchmark files anywhere, including runners/scripts, fixtures and result files.
 # Match bench/benchmark names regardless of letter case, even outside benchmark directories.
 **/*[Bb][Ee][Nn][Cc][Hh]*
+
+/docs/review-*/

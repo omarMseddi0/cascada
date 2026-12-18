@@ -1,6 +1,7 @@
 package com.cascada.cache.domain.services.hashing;
 
 import com.cascada.cache.domain.models.hashing.HashComponents;
+import com.cascada.cache.domain.models.merge.AggregateFunction;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
 import com.cascada.cache.domain.models.time.CacheTimeConstants;
 import com.cascada.identity.domain.models.QueryHash;
@@ -50,6 +51,9 @@ public final class QueryHashGenerator {
 
         Map<String, Object> hashDna = new TreeMap<>();
         hashDna.put("canonical_semantics_version", CANONICAL_SEMANTICS_VERSION);
+        if (canonicalObject.metadata().measureAggregates().containsValue(AggregateFunction.AVERAGE)) {
+            hashDna.put("native_average", 1);
+        }
         var layout = canonicalObject.bucketLayout();
         boolean stableLabels = !layout.projections().isEmpty();
         HashComponents components = stableLabels ? layout.identity() : canonicalObject.hashComponents();

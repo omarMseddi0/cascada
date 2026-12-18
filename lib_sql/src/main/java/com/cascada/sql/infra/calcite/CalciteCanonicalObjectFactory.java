@@ -143,6 +143,15 @@ public final class CalciteCanonicalObjectFactory implements SqlCanonicalizerPort
 
         PostProcessing postProcessing = new PostProcessing(extractLimit(parsed), orderBy);
 
+        var sources = CanonicalSqlSignatures.sources(select);
+        String bucketSql = flattenedSql;
+        if (!flattenedSql.equals(sql)) {
+            SqlSelect grouped = CacheQueryFlattener.groupingSetInput(parse(sql).select());
+            if (grouped != null) {
+                sources.add("GROUPING SETS " + CalciteSql.unparse(grouped.getGroup()));
+                bucketSql = sql;
+            }
+        }
         return CanonicalQueryObject.builder()
                 .hashComponents(hashComponents)
                 .bucketLayout(logicSignature.isEmpty() ? BucketLayoutCompiler.compile(
@@ -151,8 +160,8 @@ public final class CalciteCanonicalObjectFactory implements SqlCanonicalizerPort
                 .timeRange(timeExtraction.timeRange().orElseThrow())
                 .postProcessing(postProcessing)
                 .metadata(metadata)
-                .physicalSql(flattenedSql)
-                .sourceSignature(CanonicalSqlSignatures.sources(select))
+                .physicalSql(bucketSql)
+                .sourceSignature(sources)
                 .projectionSignature(projectionSignature)
                 .logicSignature(logicSignature)
                 .outputColumns(select.getSelectList().stream().map(SqlTrees::outputName).toList())

@@ -106,7 +106,7 @@ public final class FrameMergeService {
         return finishReconstructedFrame(reconstructed, canonicalObject);
     }
 
-    private ResultFrame finishReconstructedFrame(ResultFrame reconstructed, CanonicalQueryObject canonicalObject) {
+    ResultFrame finishReconstructedFrame(ResultFrame reconstructed, CanonicalQueryObject canonicalObject) {
         ResultFrame composites = reconstructCompositeAliases(reconstructed, canonicalObject);
         return applyPostProcessing(composites, canonicalObject);
     }

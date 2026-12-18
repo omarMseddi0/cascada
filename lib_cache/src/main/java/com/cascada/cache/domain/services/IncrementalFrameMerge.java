@@ -3,6 +3,7 @@ package com.cascada.cache.domain.services;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.frame.ResultFrameBuilder;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
+import com.cascada.cache.domain.models.merge.AverageIngredients;
 import com.cascada.cache.domain.services.merge.TypedFrameAccumulator;
 import com.cascada.cache.domain.services.merge.TypedFrameAggregator;
 import java.util.List;
@@ -16,6 +17,7 @@ public final class IncrementalFrameMerge {
     private final CanonicalQueryObject query;
     private ResultFrame inputSchema;
     private ResultFrame firstEmptyFrame;
+    private ResultFrame nativeResult;
     private TypedFrameAccumulator accumulator;
     private RuntimeException mergeFailure;
     private long inputRows;
@@ -25,8 +27,25 @@ public final class IncrementalFrameMerge {
         this.query = query;
     }
 
-    void addCached(ResultFrame frame) {
-        add(query.bucketLayout().restore(frame));
+    void addCached(ResultFrame frame, boolean completeBucket) {
+        var restored = query.bucketLayout().restore(frame);
+        var names = restored.columnNames();
+        if (names.stream().noneMatch(AverageIngredients::isNativeColumn)) {
+            add(restored);
+            return;
+        }
+        if (completeBucket && !query.isTimeSeries() && !restored.hasLossyStrings()
+                && query.metadata().compositeAliases().isEmpty() && !query.outputColumns().isEmpty()) {
+            var columns = query.outputColumns().stream().map(label -> {
+                String nativeName = AverageIngredients.nativeColumn(label);
+                return names.contains(nativeName) ? nativeName : label;
+            }).toList();
+            nativeResult = restored.project(columns, query.outputColumns());
+            return;
+        }
+        // Combining buckets still requires weighted SUM and COUNT, never an average of averages.
+        var ingredients = names.stream().filter(name -> !AverageIngredients.isNativeColumn(name)).toList();
+        add(restored.project(ingredients, ingredients));
     }
 
     /** Deferred merge errors preserve authoritative fallback after the original fetch/query phases. */
@@ -65,6 +84,9 @@ public final class IncrementalFrameMerge {
     }
 
     public ResultFrame finish() {
+        if (nativeResult != null) {
+            return frameMergeService.finishReconstructedFrame(nativeResult, query);
+        }
         if (mergeFailure != null) {
             throw mergeFailure;
         }

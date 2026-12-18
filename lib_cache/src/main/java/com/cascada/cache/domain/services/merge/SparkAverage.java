@@ -1,5 +1,6 @@
 package com.cascada.cache.domain.services.merge;
 
+import com.cascada.cache.domain.models.cancellation.QueryCancellation;
 import com.cascada.cache.domain.models.merge.AverageColumn;
 import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.ResultFrame;
@@ -35,6 +36,35 @@ public final class SparkAverage {
     private static final int COUNT_PRECISION = 20;
 
     private SparkAverage() {
+    }
+
+    /** Keep native averages together if even one group cannot be reconstructed bit for bit. */
+    public static ResultFrame compactBucket(ResultFrame frame) {
+        boolean hasNative = false;
+        for (String name : frame.columnNames()) {
+            if (!AverageIngredients.isNativeColumn(name)) continue;
+            hasNative = true;
+            String alias = AverageIngredients.nativeAlias(name);
+            int sum = frame.columnIndex(AverageIngredients.sumColumn(alias));
+            int count = frame.columnIndex(AverageIngredients.countColumn(alias));
+            int average = frame.columnIndex(name);
+            if (frame.columnTypeAt(sum) != ColumnType.LONG || frame.columnTypeAt(average) != ColumnType.DOUBLE) {
+                return frame;
+            }
+            for (int row = 0; row < frame.rowCount(); row++) {
+                QueryCancellation.requireCurrentActive();
+                long present = frame.longAt(row, count);
+                if (present == 0) {
+                    if (!frame.isNullAt(row, average)) return frame;
+                } else if (frame.isNullAt(row, sum) || frame.isNullAt(row, average)
+                        || Double.compare((double) frame.longAt(row, sum) / present, frame.doubleAt(row, average)) != 0) {
+                    return frame;
+                }
+            }
+        }
+        if (!hasNative) return frame;
+        var columns = frame.columnNames().stream().filter(name -> !AverageIngredients.isNativeColumn(name)).toList();
+        return frame.project(columns, columns);
     }
 
     /** Replaces each alias's three ingredient columns with the alias, at the SUM column's position. */

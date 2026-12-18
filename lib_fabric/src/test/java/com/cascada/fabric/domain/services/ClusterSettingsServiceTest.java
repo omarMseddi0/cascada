@@ -89,4 +89,13 @@ class ClusterSettingsServiceTest {
         assertInvalid("CASCADA_REPLICAS", "2");
         assertInvalid("CASCADA_GLUTEN_ENABLED", "yes");
     }
+
+    @Test
+    void rejectsConflictingSocketsAndMemoryOverflowBeforeDeployment() {
+        assertInvalid("CASCADA_HTTP_PORT", "9090");
+        assertInvalid("CASCADA_BLOCKMGR_PORT", "8002");
+        assertInvalid("CASCADA_GRPC_PORT", "8001");
+        assertInvalid("CASCADA_EXECUTOR_MEMORY", Long.MAX_VALUE + "g");
+        assertInvalid("CASCADA_DRIVER_MEMORY", Long.MAX_VALUE + "g");
+    }
 }

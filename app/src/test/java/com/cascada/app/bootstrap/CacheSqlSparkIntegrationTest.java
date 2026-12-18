@@ -101,4 +101,44 @@ class CacheSqlSparkIntegrationTest {
         assertThat(actual.rows().stream().map(Map::toString).sorted().toList())
                 .isEqualTo(expected.rows().stream().map(Map::toString).sorted().toList());
     }
+
+    @Test
+    void warmedGroupingSetsRetainSubtotalRows(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) {
+        verifyWarmAnswer(temp, false,
+                "SELECT * FROM VALUES ('TN',1L,3),('TN',2L,4) AS t(country,ts,bytes)",
+                "SELECT country,SUM(z) AS v FROM (SELECT country,ts,SUM(bytes) AS z FROM traffic "
+                        + "WHERE ts>=0 AND ts<86400 GROUP BY country,ROLLUP(ts)) q GROUP BY country");
+    }
+
+    @Test
+    void completeBucketKeepsNativeIntegralAverage(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) {
+        verifyWarmAnswer(temp, true,
+                "SELECT 1L AS ts, CAST(2147483647-id%2 AS INT) AS bytes FROM range(0,5000000,1,1)",
+                "SELECT AVG(bytes) AS v FROM traffic WHERE ts>=0 AND ts<86400");
+    }
+
+    private void verifyWarmAnswer(java.nio.file.Path temp, boolean exact, String data, String query) {
+        var session = LocalSparkFixtures.localDeltaSession().master("local[2]").appName("warm-parity").getOrCreate();
+        try (var spark = new SparkDeltaQueryExecutor(session)) {
+            session.sparkContext().setLogLevel("ERROR");
+            String path = temp.resolve("traffic").toString();
+            session.sql(data).write().format("delta").save(path);
+            var settings = new EngineSettings(CacheExecutionConfiguration.defaults(), valkey.uri(),
+                    "traffic", path, true, 20);
+            var application = new ApplicationSettings(ServerSettings.defaults(),
+                    new WarmingSettings(true, Duration.ofHours(1), Duration.ofDays(7), 100), List.of());
+            try (var factory = new CascadaEngineFactory(settings, spark, application, exact, "test")) {
+                var expected = spark.execute(query.replace("traffic", "delta.`" + path + "`"));
+                var queries = factory.executeLogicalQueryUseCase();
+                equalFrames(queries.query(query).frame(), expected);
+                var report = factory.warmCacheUseCase().warmRequestedWindow(new WarmWindowRequest(0, 86399, false));
+                assertThat(report.bucketsWarmed()).isEqualTo(1);
+                var warm = queries.query(query);
+                assertThat(warm.servedThroughCache()).isTrue();
+                equalFrames(warm.frame(), expected);
+            }
+        } finally {
+            session.stop();
+        }
+    }
 }

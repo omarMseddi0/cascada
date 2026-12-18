@@ -14,6 +14,7 @@ final class ScopedLogicalSqlTranslator {
     private final TableCatalog catalog;
     private final LogicalToPhysicalSqlTranslator translator;
     private final Map<String, Set<String>> cteTimes = new HashMap<>();
+    private final Map<SqlSelect, Set<String>> inputTimes = new IdentityHashMap<>();
     private final Map<SqlNode, Set<String>> projectedTimes = new IdentityHashMap<>();
     private final Map<String, RegisteredTable> wildcardRelations = new HashMap<>();
     private final Map<String, String> paths = new LinkedHashMap<>();
@@ -51,7 +52,8 @@ final class ScopedLogicalSqlTranslator {
                 SqlWithItem item = (SqlWithItem) node;
                 RegisteredTable passthrough = item.columnList == null ? passthroughTable(item.query, names) : null;
                 item.setOperand(2, query(item.query, names, parents));
-                cteTimes.put(key(item.name.getSimple()), item.columnList == null ? outputTimes(item.query) : Set.of());
+                cteTimes.put(key(item.name.getSimple()), item.columnList == null
+                        ? outputTimes(item.query) : renamedTimes(item.query, item.columnList.getList()));
                 names.add(key(item.name.getSimple()));
                 wildcardRelations.remove(key(item.name.getSimple()));
                 if (passthrough != null) wildcardRelations.put(key(item.name.getSimple()), passthrough);
@@ -132,6 +134,7 @@ final class ScopedLogicalSqlTranslator {
         if (select.getFrom() != null) select.setFrom(select.getFrom().accept(resolver));
         Set<String> times = sourceTimes(select.getFrom(), sources);
         translator.applyTimeBucketingIfGrouped(select, times);
+        inputTimes.put(select, times);
         projectedTimes.put(select, rawTimeProjections(select, times));
         translated.add(select);
         if (order == null) {
@@ -150,9 +153,30 @@ final class ScopedLogicalSqlTranslator {
         return projectedTimes.getOrDefault(query, Set.of());
     }
 
+    // A column list binds by position, even when two inner expressions have the same label.
+    private Set<String> renamedTimes(SqlNode relation, List<SqlNode> names) {
+        if (relation instanceof SqlOrderBy order) return renamedTimes(order.query, names);
+        if (relation instanceof SqlWith with) return renamedTimes(with.body, names);
+        if (!(relation instanceof SqlSelect select) || select.getSelectList().size() != names.size()) return Set.of();
+        var times = inputTimes.getOrDefault(select, Set.of());
+        Set<String> result = new HashSet<>();
+        for (int index = 0; index < names.size(); index++) {
+            var expression = SqlTrees.unaliased(select.getSelectList().get(index));
+            if (expression instanceof SqlIdentifier id) {
+                if (id.isStar()) return Set.of();
+                if (times.stream().anyMatch(SqlTrees.lastName(id)::equalsIgnoreCase)) {
+                    result.add(((SqlIdentifier) names.get(index)).getSimple());
+                }
+            }
+        }
+        return result;
+    }
+
     private Set<String> sourceTimes(SqlNode from, Map<String, RegisteredTable> sources) {
         if (sources.size() != 1 || from instanceof SqlJoin) return Set.of();
-        if (from instanceof SqlCall call && call.getKind() == SqlKind.AS && call.operandCount() > 2) return Set.of();
+        if (from instanceof SqlCall call && call.getKind() == SqlKind.AS && call.operandCount() > 2) {
+            return renamedTimes(call.operand(0), call.getOperandList().subList(2, call.operandCount()));
+        }
         RegisteredTable table = sources.values().iterator().next();
         if (table != null) return table.physicalTimeColumns();
         SqlNode relation = SqlTrees.stripAlias(from);

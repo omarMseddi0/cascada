@@ -49,6 +49,12 @@ public final class ClusterSettingsService implements PrepareClusterSettingsUseCa
         int httpPort = readBoundedIntegerSetting(settings, "CASCADA_HTTP_PORT", 8000, 1, MAX_PORT_NUMBER);
         int grpcPort = readBoundedIntegerSetting(settings, "CASCADA_GRPC_PORT", 9090, 1, MAX_PORT_NUMBER);
 
+        if (httpPort == grpcPort || httpPort == driverPort || httpPort == blockManagerPort
+                || grpcPort == driverPort || grpcPort == blockManagerPort || driverPort == blockManagerPort) {
+            throw new IllegalArgumentException("CASCADA_HTTP_PORT, CASCADA_GRPC_PORT, CASCADA_DRIVER_PORT "
+                    + "and CASCADA_BLOCKMGR_PORT must be distinct");
+        }
+
         boolean gluten = SparkReference.parseGlutenEnabled(settings.get("CASCADA_GLUTEN_ENABLED"), true);
         int executorRamGigabytes = readBoundedIntegerSetting(settings, "CASCADA_EXECUTOR_RAM_GB", 16,
                 SparkReference.minimumExecutorRamGigabytes(gluten), Integer.MAX_VALUE);
@@ -59,6 +65,9 @@ public final class ClusterSettingsService implements PrepareClusterSettingsUseCa
             throw new IllegalArgumentException("CASCADA_DRIVER_MEMORY must use whole GiB, e.g. 2g");
         }
         long driverMemoryGigabytes = Long.parseLong(driverMemory.substring(0, driverMemory.length() - 1));
+        if (driverMemoryGigabytes == Long.MAX_VALUE) {
+            throw new IllegalArgumentException("CASCADA_DRIVER_MEMORY overflows the driver pod memory calculation");
+        }
         var identity = ClusterIdentity.builder()
                 .releaseName(releaseName)
                 .copySuffix(copySuffix)
@@ -107,7 +116,7 @@ public final class ClusterSettingsService implements PrepareClusterSettingsUseCa
             throw new IllegalArgumentException("CASCADA_EXECUTOR_MEMORY must use whole GiB");
         }
         long heapGigabytes = Long.parseLong(executorHeap.substring(0, executorHeap.length() - 1));
-        if (heapGigabytes + memory.offHeapGigabytes() + memory.overheadGigabytes() > executorRamGigabytes) {
+        if (heapGigabytes > (long) executorRamGigabytes - memory.offHeapGigabytes() - memory.overheadGigabytes()) {
             throw new IllegalArgumentException("CASCADA_EXECUTOR_MEMORY + native memory + overhead exceeds CASCADA_EXECUTOR_RAM_GB");
         }
         return heapGigabytes;

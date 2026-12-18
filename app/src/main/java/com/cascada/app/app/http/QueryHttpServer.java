@@ -44,8 +44,9 @@ public final class QueryHttpServer implements AutoCloseable {
         address = new InetSocketAddress(settings.httpPort());
         server = HttpServer.create();
         requests = new RequestExecutor(settings);
-        // Dispatch only admission and a tiny health response; request bodies and operations run on workers.
-        server.setExecutor(Runnable::run);
+        // HttpServer parses headers on this executor before invoking our route handler.
+        // A partial header must not block the shared socket dispatcher.
+        server.setExecutor(requests::submit);
         server.createContext("/health", exchange -> {
             try (exchange) {
                 if (!exchange.getRequestURI().getPath().equals("/health")) {
@@ -104,6 +105,10 @@ public final class QueryHttpServer implements AutoCloseable {
             try {
                 operation.handle(exchange);
             } catch (Throwable failure) {
+                if (failure instanceof IOException && exchange.getResponseCode() != -1) {
+                    cancellation.cancel();
+                    return;
+                }
                 ApiFailure apiFailure = ApiFailure.from(failure);
                 if (httpStatus(apiFailure) == 500) {
                     java.util.logging.Logger.getLogger(getClass().getName())

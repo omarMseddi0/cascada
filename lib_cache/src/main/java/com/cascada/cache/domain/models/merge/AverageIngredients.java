@@ -25,6 +25,19 @@ public final class AverageIngredients {
         return alias + PREFIX + "count";
     }
 
+    public static String nativeColumn(String alias) {
+        return alias + PREFIX + "native";
+    }
+
+    public static String nativeAlias(String column) {
+        if (!isNativeColumn(column)) throw new IllegalArgumentException("Expected a native AVG column");
+        return column.substring(0, column.length() - nativeColumn("").length());
+    }
+
+    public static boolean isNativeColumn(String name) {
+        return name.endsWith(PREFIX + "native");
+    }
+
     public static String typeColumn(String alias) {
         return alias + PREFIX + "type";
     }

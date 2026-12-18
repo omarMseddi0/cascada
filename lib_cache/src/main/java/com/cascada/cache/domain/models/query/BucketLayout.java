@@ -31,6 +31,7 @@ public final class BucketLayout {
             if (averages.contains(requested)) {
                 names.put(AverageIngredients.sumColumn(requested), AverageIngredients.sumColumn(stored));
                 names.put(AverageIngredients.countColumn(requested), AverageIngredients.countColumn(stored));
+                names.put(AverageIngredients.nativeColumn(requested), AverageIngredients.nativeColumn(stored));
                 names.put(AverageIngredients.typeColumn(requested), AverageIngredients.typeColumn(stored));
             } else if (!requested.equals(stored)) {
                 names.put(requested, stored);

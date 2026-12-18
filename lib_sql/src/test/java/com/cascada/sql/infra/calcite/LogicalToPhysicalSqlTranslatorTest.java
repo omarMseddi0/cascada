@@ -113,4 +113,15 @@ class LogicalToPhysicalSqlTranslatorTest {
 
         assertThat(physical).contains("C5");
     }
+
+    @Test
+    void explicitColumnListsPreserveRawTimeByPositionOnly() {
+        String aggregate = "SELECT t, SUM(x) AS total FROM q GROUP BY t";
+        assertThat(translator.translate("WITH q(x,t) AS (SELECT bytes, ts FROM traffic) " + aggregate,
+                catalogWithTraffic())).contains("FLOOR(t / 300)");
+        assertThat(translator.translate("SELECT t, SUM(x) FROM (SELECT ts, bytes FROM traffic) q(t,x) GROUP BY t",
+                catalogWithTraffic())).contains("FLOOR(t / 300)");
+        assertThat(translator.translate("WITH q(t,x) AS (SELECT ts+1, bytes FROM traffic) " + aggregate,
+                catalogWithTraffic())).doesNotContain("FLOOR(");
+    }
 }

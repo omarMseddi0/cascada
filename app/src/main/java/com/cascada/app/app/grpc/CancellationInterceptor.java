@@ -14,7 +14,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Bounded execution and request-scoped cancellation for the existing unary administration ports. */
+/** Virtual-thread execution and request-scoped cancellation for the existing unary administration ports. */
 public final class CancellationInterceptor implements ServerInterceptor, AutoCloseable {
     private final RequestExecutor requests;
     public CancellationInterceptor(ServerSettings settings) {

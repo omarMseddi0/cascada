@@ -48,4 +48,18 @@ class SparkAverageTest {
         ResultFrame answer = SparkAverage.finish(ingredients(ColumnType.LONG, null, 0L, "bigint"), List.of("mean"));
         assertThat(answer.isNullAt(0, 1)).isTrue();
     }
+
+    @Test
+    void dropsNativeColumnOnlyWhenAllGroupsReconstructExactly() {
+        String nativeName = AverageIngredients.nativeColumn("mean");
+        var builder = ResultFrame.builder()
+                .column(AverageIngredients.sumColumn("mean"), ColumnType.LONG)
+                .column(AverageIngredients.countColumn("mean"), ColumnType.LONG)
+                .column(nativeName, ColumnType.DOUBLE)
+                .row(null, 0L, null)
+                .row(7L, 2L, 3.5);
+        assertThat(SparkAverage.compactBucket(builder.build()).columnNames()).doesNotContain(nativeName);
+        var rounded = builder.row(10737418232500000L, 5000000L, 2147483646.4194307).build();
+        assertThat(SparkAverage.compactBucket(rounded)).isSameAs(rounded);
+    }
 }

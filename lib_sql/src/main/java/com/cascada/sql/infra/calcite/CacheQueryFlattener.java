@@ -63,6 +63,18 @@ final class CacheQueryFlattener {
         return CalciteSql.unparse(parsed);
     }
 
+    // The flattened projection supplies merge metadata, but each grouping set contributes
+    // another copy of the input. Keep the original two aggregation levels for bucket SQL.
+    static SqlSelect groupingSetInput(SqlNode root) {
+        if (!(root instanceof SqlSelect outer)) return null;
+        SqlSelect inner = findInnerSelect(outer.getFrom());
+        if (inner == null || inner.getGroup() == null) return null;
+        return SqlTrees.anyNode(inner.getGroup(), node -> switch (node.getKind()) {
+            case ROLLUP, CUBE, GROUPING_SETS -> true;
+            default -> false;
+        }) ? inner : null;
+    }
+
     private static SqlSelect findInnerSelect(SqlNode source) {
         if (source instanceof SqlCall alias && alias.getKind() == SqlKind.AS && alias.operandCount() > 2) {
             return null;

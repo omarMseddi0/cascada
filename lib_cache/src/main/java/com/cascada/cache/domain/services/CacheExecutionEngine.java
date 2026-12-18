@@ -153,7 +153,7 @@ public final class CacheExecutionEngine {
 
             var merge = frameMergeService.incremental(query);
             var vanishedBucketStarts = new ArrayList<Long>();
-            readCachedFrames(keys, buckets.body(), merge, vanishedBucketStarts);
+            readCachedFrames(keys, buckets.body(), merge, vanishedBucketStarts, keys.size() == 1);
             if (!vanishedBucketStarts.isEmpty()) {
                 return Optional.empty();
             }
@@ -267,7 +267,8 @@ public final class CacheExecutionEngine {
         List<Long> vanishedBucketStarts = new ArrayList<>();
         CompletableFuture<Void> cacheFuture = CompletableFuture.runAsync(
                 QueryExecutionScope.propagate(() -> readCachedFrames(
-                        cachedKeys, cachedBucketStarts, merge, vanishedBucketStarts)), executor);
+                        cachedKeys, cachedBucketStarts, merge, vanishedBucketStarts,
+                        cachedKeys.size() == 1 && !gapPlan.hasGaps())), executor);
 
         CompletableFuture<ResultFrame> gapFuture = gapPlan.hasGaps()
                 ? CompletableFuture.supplyAsync(
@@ -335,7 +336,7 @@ public final class CacheExecutionEngine {
     }
 
     private void readCachedFrames(List<String> cachedKeys, List<Long> cachedBucketStarts,
-                                  IncrementalFrameMerge merge, List<Long> vanishedBucketStarts) {
+                                  IncrementalFrameMerge merge, List<Long> vanishedBucketStarts, boolean completeBucket) {
         int[] deliveredFrames = {0};
         cacheBackend.visitKeys(cachedKeys, (index, frame) -> {
             if (index == null || index != deliveredFrames[0] || index >= cachedKeys.size() || frame == null) {
@@ -343,7 +344,7 @@ public final class CacheExecutionEngine {
             }
             deliveredFrames[0]++;
             if (frame.isPresent()) {
-                merge.addCached(frame.get());
+                merge.addCached(frame.get(), completeBucket);
             } else {
                 vanishedBucketStarts.add(cachedBucketStarts.get(index));
             }

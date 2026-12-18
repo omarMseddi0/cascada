@@ -86,6 +86,10 @@ public final class GapQueryBuilder {
 
     /** Rewrites the query for just the missing ranges. */
     public String buildGapQuery(String originalSql, GapPlan gapPlan) {
+        return buildGapQuery(originalSql, gapPlan, false);
+    }
+
+    private String buildGapQuery(String originalSql, GapPlan gapPlan, boolean storage) {
         List<TimeRange> gapRanges = mergeConsecutiveGaps(gapPlan);
         if (gapRanges.isEmpty()) {
             return originalSql;
@@ -94,6 +98,12 @@ public final class GapQueryBuilder {
         SqlNode parsed = CalciteSql.parseQuery(originalSql);
         // Apply ORDER BY and LIMIT to the merged result, after fetching all gap rows.
         SqlNode root = parsed instanceof SqlOrderBy orderBy ? orderBy.query : parsed;
+
+        SqlSelect grouped = CacheQueryFlattener.groupingSetInput(root);
+        if (grouped != null && !CacheQueryFlattener.flatten(originalSql).equals(originalSql)) {
+            replaceWindow(grouped, buildGapCondition(gapRanges, windowTimeColumn(grouped)));
+            return CalciteSql.unparse(root);
+        }
 
         if (SqlTrees.allSelects(root).stream().anyMatch(select -> SqlTrees.containsDerivedSource(select.getFrom()))) {
             throw new UnsupportedSqlException(
@@ -104,7 +114,7 @@ public final class GapQueryBuilder {
 
         if (root instanceof SqlSelect select && !containsSetOperation(root)) {
             replaceWindow(select, gapCondition);
-            replaceAggregateIngredients(select);
+            replaceAggregateIngredients(select, storage);
         } else {
             injectGapIntoInnerWhere(root, gapCondition);
         }
@@ -121,7 +131,7 @@ public final class GapQueryBuilder {
                 select.setGroupBy(atStorageStep(select.getGroup(), fixedStepSeconds, select.getParserPosition()));
             }
         }
-        return buildGapQuery(CalciteSql.unparse(parsed), gapPlan);
+        return buildGapQuery(CalciteSql.unparse(parsed), gapPlan, true);
     }
 
     private SqlNodeList atStorageStep(SqlNodeList expressions, int fixedStepSeconds, SqlParserPos position) {
@@ -142,7 +152,7 @@ public final class GapQueryBuilder {
      * {@link AverageIngredients} names. Buckets store these ingredients; the cache merges them and
      * divides at read time, because an average of per-bucket averages is not the average.
      */
-    private void replaceAggregateIngredients(SqlSelect select) {
+    private void replaceAggregateIngredients(SqlSelect select, boolean storage) {
         Set<String> emittedIngredients = new HashSet<>();
         List<SqlNode> expanded = new ArrayList<>();
         for (SqlNode item : select.getSelectList()) {
@@ -159,7 +169,14 @@ public final class GapQueryBuilder {
         for (SqlNode item : expanded) {
             SqlNode expression = SqlTrees.unaliased(item);
             if (expression != item && expression instanceof SqlBasicCall average && isAverageCall(average)) {
-                addAverageIngredients(average, SqlTrees.outputName(item), rewritten);
+                String label = SqlTrees.outputName(item);
+                addAverageIngredients(average, label, rewritten);
+                // Native AVG can round differently from integral SUM / COUNT. Keep the
+                // value for a complete bucket at its original grain, never for rollups.
+                if (storage) {
+                    rewritten.add(SqlStdOperatorTable.AS.createCall(SqlParserPos.ZERO, average,
+                            new SqlIdentifier(AverageIngredients.nativeColumn(label), SqlParserPos.ZERO)));
+                }
             } else {
                 rewritten.add(item);
             }

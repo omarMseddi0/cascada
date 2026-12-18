@@ -140,4 +140,19 @@ class VirtualRequestConcurrencyTest {
         assertThat(chunks.get(0).byteAt(65535)).isEqualTo((byte) 1);
         assertThat(chunks.get(1).byteAt(0)).isEqualTo((byte) 2);
     }
+
+    @Test
+    void incompleteHeadersDoNotBlockHealthRequests() throws Exception {
+        try (var server = new QueryHttpServer(0, sql -> { throw new AssertionError("unexpected query"); })) {
+            server.start();
+            try (var slow = new java.net.Socket("127.0.0.1", server.port());
+                 var client = HttpClient.newHttpClient()) {
+                slow.getOutputStream().write("POST /query HTTP/1.1\r\nHost: local".getBytes(
+                        java.nio.charset.StandardCharsets.US_ASCII));
+                var health = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/health"))
+                        .GET().build();
+                assertThat(client.send(health, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+            }
+        }
+    }
 }

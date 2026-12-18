@@ -1248,6 +1248,18 @@ class ExactCubeDifferentialIntegrationTest {
                 new com.cascada.app.infra.configs.models.CacheSafetySettings(Set.of(), Set.of(), null, factRows));
         var json = new ObjectMapper();
         var client = HttpClient.newHttpClient();
+        // The configured benchmark below permits larger buckets. Verify the same data
+        // against the default warmer separately before measuring the configured path.
+        try (var standard = factory(SCOPE, true, defaults)) {
+            String sql = aggregate("AVG", grains.getFirst(), 0, 1, "");
+            var canonical = canonicalize(sql);
+            var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
+            var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) standard.warmCacheUseCase();
+            var report = warmer.warmSinglePattern(hash, canonical, 0, DAY - 1, false);
+            assertThat(report.bucketsWarmed()).isZero();
+            assertThat(report.bucketsSkipped()).isOne();
+            assertThat(standard.executeLogicalQueryUseCase().query(sql).servedThroughCache()).isFalse();
+        }
         int repetitions = Integer.getInteger("cascada.exact.benchmark.samples", 5);
         try (var factory = factory(SCOPE, true, settings)) {
             var raw = factory.executeLogicalQueryUseCase();

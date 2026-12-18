@@ -3,7 +3,7 @@ package com.cascada.cache.infra.cache;
 import com.cascada.cache.infra.serialization.PortableFrameSerializer;
 import com.cascada.cache.infra.tracking.ValkeyQueryPopularityAdapter;
 import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
-import com.cascada.cache.domain.services.CacheExecutionEngine;
+import com.cascada.cache.domain.services.query.CacheExecutionEngine;
 import com.cascada.cache.domain.services.cube.CubeShapeCatalog;
 import com.cascada.cache.domain.services.hashing.QueryHashGenerator;
 import com.cascada.cache.domain.models.admin.CacheScope;

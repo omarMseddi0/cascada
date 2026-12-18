@@ -1,11 +1,15 @@
 package com.cascada.app.bootstrap;
 
+import com.cascada.cache.domain.services.merge.FrameMergeService;
+import com.cascada.cache.domain.services.query.CacheExecutionEngine;
+import com.cascada.cache.domain.services.query.ExecuteCachedQueryService;
+import com.cascada.cache.domain.services.query.ExecuteLogicalQueryService;
+import com.cascada.cache.domain.services.warming.WarmingOrchestrator;
 import com.cascada.cache.infra.cache.ValkeyCacheBackendAdapter;
 import com.cascada.cache.infra.index.InMemoryCoverageIndexAdapter;
 import com.cascada.cache.infra.serialization.PortableFrameSerializer;
 import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
 import com.cascada.cache.domain.ports.out.QueryExecutorPort;
-import com.cascada.cache.domain.services.*;
 import com.cascada.cache.domain.services.cube.CubeConsistencyVerifier;
 import com.cascada.cache.domain.services.cube.CubeShapeCatalog;
 import com.cascada.cache.domain.services.cube.CubeSubsumptionPlanner;

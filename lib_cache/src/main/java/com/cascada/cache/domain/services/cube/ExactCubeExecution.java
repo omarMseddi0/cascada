@@ -18,7 +18,7 @@ import com.cascada.cache.domain.models.time.BucketMath;
 import com.cascada.cache.domain.ports.out.ExactCubeSqlPort;
 import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
 import com.cascada.cache.domain.ports.out.ReadExactCubePort;
-import com.cascada.cache.domain.services.CachedQueryOperations;
+import com.cascada.cache.domain.services.query.CachedQueryOperations;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.EnumMap;

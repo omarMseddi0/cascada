@@ -121,7 +121,7 @@ class CascadaEngineFactoryTest {
             QueryResult result = configured.executeLogicalQueryUseCase().query(
                     "SELECT SUM(bytes) AS total_bytes FROM traffic WHERE event_time >= 0 AND event_time <= 86399");
             assertThat(result.servedThroughCache()).isFalse();
-            var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) configured.warmCacheUseCase();
+            var warmer = (com.cascada.cache.domain.services.warming.WarmingOrchestrator) configured.warmCacheUseCase();
             assertThat(warmer.knownQueryHashes()).hasSize(1);
         }
     }    @Test

@@ -91,11 +91,10 @@ class HexagonalLayeringArchitectureTest {
 
     @Test
     void domainTypesAreGroupedBySubdomain() {
-        boolean hasFlatDomainType = false;
-        for (var type : moduleClasses) {
-            hasFlatDomainType |= type.getPackageName().equals("com.cascada.cache.domain");
-        }
-        assertFalse(hasFlatDomainType, "domain types must live in a cohesive domain subpackage");
+        assertFalse(domainClasses.stream().anyMatch(type -> type.getPackageName().equals("com.cascada.cache.domain")),
+                "domain types must live in a cohesive domain subpackage");
+        assertFalse(domainClasses.stream().anyMatch(type -> type.getPackageName().equals("com.cascada.cache.domain.services")),
+                "cache services must live in a package for their responsibility");
     }
 
     @Test

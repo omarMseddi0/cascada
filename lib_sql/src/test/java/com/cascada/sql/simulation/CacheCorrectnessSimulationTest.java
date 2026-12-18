@@ -4,7 +4,7 @@ import com.cascada.cache.infra.cache.ValkeyCacheBackendAdapter;
 import com.cascada.cache.infra.serialization.PortableFrameSerializer;
 import com.cascada.cache.domain.models.config.CacheExecutionConfiguration;
 import com.cascada.cache.domain.ports.out.GapQueryRewriterPort;
-import com.cascada.cache.domain.services.CacheExecutionEngine;
+import com.cascada.cache.domain.services.query.CacheExecutionEngine;
 import com.cascada.cache.domain.services.hashing.QueryHashGenerator;
 import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.ResultFrame;

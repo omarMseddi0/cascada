@@ -2,8 +2,6 @@ package com.cascada.cache.domain.services.merge;
 
 import com.cascada.cache.domain.models.cancellation.QueryCancellation;
 import com.cascada.cache.domain.models.cancellation.QueryExecutionScope;
-import com.cascada.cache.domain.services.FrameMergeService;
-import com.cascada.cache.domain.services.IncrementalFrameMerge;
 import com.cascada.cache.domain.models.frame.ColumnType;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.frame.ResultFrameBuilder;

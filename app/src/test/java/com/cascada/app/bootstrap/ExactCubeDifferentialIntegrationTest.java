@@ -4,8 +4,8 @@ import com.cascada.cache.domain.models.cube.CubeColumnType;
 import com.cascada.cache.domain.models.cube.CubeColumns;
 import com.cascada.cache.infra.cache.ValkeyCacheBackendAdapter;
 import com.cascada.cache.domain.ports.out.ExactCubeStorePort;
-import com.cascada.cache.domain.services.CachedQueryOperations;
-import com.cascada.cache.domain.services.ExecuteLogicalQueryService;
+import com.cascada.cache.domain.services.query.CachedQueryOperations;
+import com.cascada.cache.domain.services.query.ExecuteLogicalQueryService;
 import com.cascada.cache.domain.services.cube.ExactCubeExecution;
 import com.cascada.cache.domain.services.cube.BucketSourceResolver;
 import com.cascada.cache.domain.models.query.BucketSourceBinding;
@@ -294,7 +294,7 @@ class ExactCubeDifferentialIntegrationTest {
              var connection = inspector.connect(); var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             var entry = engine.executeLogicalQueryUseCase();
             var keys = warm(engine, first, 0, 2);
-            var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) engine.warmCacheUseCase();
+            var warmer = (com.cascada.cache.domain.services.warming.WarmingOrchestrator) engine.warmCacheUseCase();
             var hashing = new com.cascada.cache.domain.services.hashing.QueryHashGenerator();
             var hash = hashing.generateQueryHash(canonicalize(first), 300);
             var expected = oracle.execute(physical(first));
@@ -737,7 +737,7 @@ class ExactCubeDifferentialIntegrationTest {
             var canonical = canonicalize(sql);
             var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator()
                     .generateQueryHash(canonical, 300);
-            var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) factory.warmCacheUseCase();
+            var warmer = (com.cascada.cache.domain.services.warming.WarmingOrchestrator) factory.warmCacheUseCase();
             assertThat(warmer.warmSinglePattern(hash, canonical, 0, HIGH * DAY - 1, false).bucketsWarmed()).isZero();
 
             var backend = backendOf(factory);
@@ -991,7 +991,7 @@ class ExactCubeDifferentialIntegrationTest {
             try (var factory = factory(SCOPE, true)) {
                 var canonical = canonicalize(producer);
                 var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
-                var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) factory.warmCacheUseCase();
+                var warmer = (com.cascada.cache.domain.services.warming.WarmingOrchestrator) factory.warmCacheUseCase();
                 var report = warmer.warmSinglePattern(hash, canonical, 0, DAY - 1, false);
                 assertThat(report.bucketsWarmed()).isZero();
                 assertThat(report.bucketsSkipped()).isEqualTo(1);
@@ -1254,7 +1254,7 @@ class ExactCubeDifferentialIntegrationTest {
             String sql = aggregate("AVG", grains.getFirst(), 0, 1, "");
             var canonical = canonicalize(sql);
             var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
-            var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) standard.warmCacheUseCase();
+            var warmer = (com.cascada.cache.domain.services.warming.WarmingOrchestrator) standard.warmCacheUseCase();
             var report = warmer.warmSinglePattern(hash, canonical, 0, DAY - 1, false);
             assertThat(report.bucketsWarmed()).isZero();
             assertThat(report.bucketsSkipped()).isOne();
@@ -1528,7 +1528,7 @@ class ExactCubeDifferentialIntegrationTest {
     private List<String> warm(CascadaEngineFactory factory, String sql, long low, long high) {
         var canonical = canonicalize(sql);
         var hash = new com.cascada.cache.domain.services.hashing.QueryHashGenerator().generateQueryHash(canonical, 300);
-        var warmer = (com.cascada.cache.domain.services.WarmingOrchestrator) factory.warmCacheUseCase();
+        var warmer = (com.cascada.cache.domain.services.warming.WarmingOrchestrator) factory.warmCacheUseCase();
         assertThat(warmer.warmSinglePattern(hash, canonical, low * DAY, high * DAY - 1, false).bucketsWarmed())
                 .isEqualTo((int) (high - low));
         return certifiedKeys(hash, low, high, DAY, SCOPE);

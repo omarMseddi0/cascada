@@ -1,6 +1,6 @@
 package com.cascada.sql.infra.calcite;
 
-import com.cascada.cache.domain.services.ExecuteLogicalQueryService;
+import com.cascada.cache.domain.services.query.ExecuteLogicalQueryService;
 import com.cascada.cache.domain.services.safety.SafetyRuleRegistry;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.safety.CacheConfiguration;

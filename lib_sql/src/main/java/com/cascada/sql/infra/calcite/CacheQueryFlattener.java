@@ -99,7 +99,7 @@ final class CacheQueryFlattener {
     private static Map<String, SqlNode> indexProjections(SqlSelect inner) {
         Map<String, SqlNode> projections = new HashMap<>();
         for (SqlNode item : inner.getSelectList()) {
-            SqlNode expression = SqlTrees.unaliased(item);
+            SqlNode expression = SqlTrees.stripAlias(item);
             if (expression == item && (!(item instanceof SqlIdentifier identifier) || identifier.isStar())) {
                 return Map.of();
             }
@@ -135,7 +135,7 @@ final class CacheQueryFlattener {
     private static SqlNodeList rewriteProjections(SqlSelect outer, Map<String, SqlNode> projections) {
         SqlNodeList output = new SqlNodeList(outer.getSelectList().getParserPosition());
         for (SqlNode item : outer.getSelectList()) {
-            SqlNode expression = SqlTrees.unaliased(item);
+            SqlNode expression = SqlTrees.stripAlias(item);
             SqlNode rewritten = rewriteExpression(expression, projections);
             if (rewritten == null) {
                 return null;

@@ -10,9 +10,8 @@ The cache stores columnar result frames and uses Valkey for production storage. 
 
 | Module | Responsibility |
 | --- | --- |
-| `lib_identity` | Query identity value objects. |
 | `lib_sql` | SQL parsing, canonicalization, cacheability checks, and rewriting missing ranges. |
-| `lib_cache` | Bucket coverage, cache backends, result frames, merging, and warming. |
+| `lib_cache` | Query identity, bucket coverage, cache backends, result frames, merging, and warming. |
 | `lib_spark` | Spark session and Spark/Delta query execution adapters. |
 | `lib_spark_config` | Spark configuration derivation. |
 | `lib_fabric` | Kubernetes cluster configuration and lifecycle operations. |

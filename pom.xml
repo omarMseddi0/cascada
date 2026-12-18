@@ -17,7 +17,6 @@
     </description>
 
     <modules>
-        <module>lib_identity</module>
         <module>lib_cache</module>
         <module>lib_spark_config</module>
         <module>lib_fabric</module>
@@ -159,11 +158,6 @@
             </dependency>
 
             <!-- Intra-platform modules -->
-            <dependency>
-                <groupId>com.cascada</groupId>
-                <artifactId>cascada-lib-identity</artifactId>
-                <version>${project.version}</version>
-            </dependency>
             <dependency>
                 <groupId>com.cascada</groupId>
                 <artifactId>cascada-lib-cache</artifactId>

@@ -11,6 +11,7 @@ import com.cascada.fabric.domain.models.ClusterValues;
 import com.cascada.sparkconfig.domain.models.SparkMemorySplit;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.IntStream;
 
 public final class ClusterSettingsService implements PrepareClusterSettingsUseCase {
     private static final int MAX_EXECUTOR_CORE_COUNT = Integer.MAX_VALUE - 1;
@@ -49,8 +50,7 @@ public final class ClusterSettingsService implements PrepareClusterSettingsUseCa
         int httpPort = readBoundedIntegerSetting(settings, "CASCADA_HTTP_PORT", 8000, 1, MAX_PORT_NUMBER);
         int grpcPort = readBoundedIntegerSetting(settings, "CASCADA_GRPC_PORT", 9090, 1, MAX_PORT_NUMBER);
 
-        if (httpPort == grpcPort || httpPort == driverPort || httpPort == blockManagerPort
-                || grpcPort == driverPort || grpcPort == blockManagerPort || driverPort == blockManagerPort) {
+        if (IntStream.of(httpPort, grpcPort, driverPort, blockManagerPort).distinct().count() != 4) {
             throw new IllegalArgumentException("CASCADA_HTTP_PORT, CASCADA_GRPC_PORT, CASCADA_DRIVER_PORT "
                     + "and CASCADA_BLOCKMGR_PORT must be distinct");
         }
@@ -91,13 +91,12 @@ public final class ClusterSettingsService implements PrepareClusterSettingsUseCa
                 .driverMemoryGigabytes(driverMemoryGigabytes)
                 .driverMaxResultSize(settingOrDefault(settings, "CASCADA_DRIVER_MAX_RESULT_SIZE", "6g"))
                 .build();
-        var ports = ClusterPorts.builder()
-                .driver(driverPort)
-                .blockManager(blockManagerPort)
-                .http(httpPort)
-                .grpc(grpcPort)
-                .build();
-        var storage = ClusterStorage.builder()
+        var ports = new ClusterPorts(driverPort, blockManagerPort, httpPort, grpcPort);
+        return new ClusterValues(identity, capacity, ports, storageSettings(settings));
+    }
+
+    private static ClusterStorage storageSettings(Map<String, String> settings) {
+        return ClusterStorage.builder()
                 .timeColumn(settingOrDefault(settings, "CASCADA_TIME_COLUMN", "ts"))
                 .mainTableName(settingOrDefault(settings, "CASCADA_MAIN_TABLE_NAME", "main"))
                 .mainTablePath(settingOrDefault(settings, "CASCADA_MAIN_TABLE_PATH", "/DATA_ROOT/main"))
@@ -106,7 +105,6 @@ public final class ClusterSettingsService implements PrepareClusterSettingsUseCa
                 .dataHostPath(settingOrDefault(settings, "CASCADA_DATA_HOST_PATH", "/mnt/data-prod"))
                 .dataMountPath(settingOrDefault(settings, "CASCADA_DATA_MOUNT_PATH", "/DATA_ROOT"))
                 .build();
-        return new ClusterValues(identity, capacity, ports, storage);
     }
 
     private static long readExecutorHeapSetting(Map<String, String> settings, SparkMemorySplit memory,

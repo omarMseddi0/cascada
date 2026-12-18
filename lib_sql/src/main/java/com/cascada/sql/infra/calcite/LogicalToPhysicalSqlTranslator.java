@@ -195,7 +195,7 @@ public final class LogicalToPhysicalSqlTranslator implements LogicalSqlTranslato
         SqlTrees.collectAliasReferences(orderList, aliases, preserved);
         if (select.getGroup() != null) {
             Set<String> projectedExpressions = select.getSelectList().stream()
-                    .map(SqlTrees::unaliased)
+                    .map(SqlTrees::stripAlias)
                     .map(CalciteSql::unparse).collect(Collectors.toSet());
             for (SqlNode group : select.getGroup()) {
                 // Explicitly repeating the projected source expression is not an alias lookup.

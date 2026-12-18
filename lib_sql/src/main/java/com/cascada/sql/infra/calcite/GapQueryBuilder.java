@@ -167,7 +167,7 @@ public final class GapQueryBuilder {
         }
         SqlNodeList rewritten = new SqlNodeList(SqlParserPos.ZERO);
         for (SqlNode item : expanded) {
-            SqlNode expression = SqlTrees.unaliased(item);
+            SqlNode expression = SqlTrees.stripAlias(item);
             if (expression != item && expression instanceof SqlBasicCall average && isAverageCall(average)) {
                 String label = SqlTrees.outputName(item);
                 addAverageIngredients(average, label, rewritten);

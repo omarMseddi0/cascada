@@ -161,7 +161,7 @@ final class ScopedLogicalSqlTranslator {
         var times = inputTimes.getOrDefault(select, Set.of());
         Set<String> result = new HashSet<>();
         for (int index = 0; index < names.size(); index++) {
-            var expression = SqlTrees.unaliased(select.getSelectList().get(index));
+            var expression = SqlTrees.stripAlias(select.getSelectList().get(index));
             if (expression instanceof SqlIdentifier id) {
                 if (id.isStar()) return Set.of();
                 if (times.stream().anyMatch(SqlTrees.lastName(id)::equalsIgnoreCase)) {
@@ -192,7 +192,7 @@ final class ScopedLogicalSqlTranslator {
         if (times.isEmpty()) return Set.of();
         Set<String> outputs = new HashSet<>();
         for (SqlNode item : select.getSelectList()) {
-            if (!(SqlTrees.unaliased(item) instanceof SqlIdentifier id)) continue;
+            if (!(SqlTrees.stripAlias(item) instanceof SqlIdentifier id)) continue;
             if (id.isStar()) outputs.addAll(times);
             else if (times.stream().anyMatch(SqlTrees.lastName(id)::equalsIgnoreCase)) {
                 outputs.add(SqlTrees.outputName(item));

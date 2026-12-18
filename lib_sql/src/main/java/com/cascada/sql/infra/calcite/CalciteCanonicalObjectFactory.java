@@ -175,7 +175,7 @@ public final class CalciteCanonicalObjectFactory implements SqlCanonicalizerPort
         for (int index = 0; index < outputGroupNames.size(); index++) {
             String group = outputGroupNames.get(index);
             for (SqlNode item : select.getSelectList()) {
-                SqlNode expression = SqlTrees.unaliased(item);
+                SqlNode expression = SqlTrees.stripAlias(item);
                 if (expression instanceof SqlIdentifier && CalciteSql.unparse(expression).equals(group)) {
                     outputGroupNames.set(index, SqlTrees.outputName(item));
                     break;
@@ -208,7 +208,7 @@ public final class CalciteCanonicalObjectFactory implements SqlCanonicalizerPort
         }
         Set<String> projectedGroups = new HashSet<>();
         for (SqlNode item : select.getSelectList()) {
-            SqlNode expression = SqlTrees.unaliased(item);
+            SqlNode expression = SqlTrees.stripAlias(item);
             String alias = expression == item ? null : SqlTrees.outputName(item);
             if (AverageIngredients.isReservedName(SqlTrees.outputName(item))) {
                 return false;

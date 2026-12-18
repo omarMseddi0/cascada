@@ -23,7 +23,7 @@ $jvmArgs = @("-Xmx${HeapMb}m", '-XX:ActiveProcessorCount=2') + (Get-CascadaJvmOp
 $mavenArgs = @('-B', '-Plocal-spark,validation', '-pl', 'app', '-am', 'test', '-DforkCount=0',
     '-Dsurefire.failIfNoSpecifiedTests=false', '-Dmaven.compiler.fork=true', '-Dmaven.compiler.maxmem=512m')
 if ($Clean) {
-    foreach ($module in @('lib_identity','lib_cache','lib_spark_config','lib_fabric','lib_sql','lib_spark','app')) {
+    foreach ($module in @('lib_cache','lib_spark_config','lib_fabric','lib_sql','lib_spark','app')) {
         $resolvedTarget = [IO.Path]::GetFullPath((Join-Path $repoRoot "$module/target"))
         if (!$resolvedTarget.StartsWith($repoRoot + [IO.Path]::DirectorySeparatorChar)) { throw 'Unexpected Maven clean target' }
     }

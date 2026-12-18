@@ -17,22 +17,10 @@ public final class SparkConfigurationDeriver implements DeriveSparkConfiguration
                     + "executor heap and explicit Spark overhead, but was: " + randomAccessMemoryGigabytes + " GiB");
         }
         int overhead = Math.max(1, randomAccessMemoryGigabytes / 10);
-        if (!glutenOffHeapEnabled) {
-            return SparkMemorySplit.builder()
-                    .heapGigabytes(randomAccessMemoryGigabytes - overhead)
-                    .offHeapGigabytes(0)
-                    .overheadGigabytes(overhead)
-                    .build();
-        }
-        // Reserve at least 1 GiB overhead, give the majority of the remainder to Velox off-heap.
         int remaining = randomAccessMemoryGigabytes - overhead;
-        int offHeap = (int) (((long) remaining * 6) / 10);
-        int heap = remaining - offHeap;
-        return SparkMemorySplit.builder()
-                .heapGigabytes(heap)
-                .offHeapGigabytes(offHeap)
-                .overheadGigabytes(overhead)
-                .build();
+        // Gluten reserves 60% of the memory left after executor overhead for Velox.
+        int offHeap = glutenOffHeapEnabled ? (int) (((long) remaining * 6) / 10) : 0;
+        return new SparkMemorySplit(remaining - offHeap, offHeap, overhead);
     }
 
     @Override

@@ -48,6 +48,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 
 /**
  * The Java heir to {@code auto_warmer.py}: the <em>only</em> writer of cache buckets. It pre-computes
@@ -289,17 +290,13 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
             discarded += before - written.size();
             if (!written.isEmpty()) retainedPatterns++;
         }
-        return WarmingReport.builder()
-                .patternsWarmed(retainedPatterns)
-                .bucketsWarmed(report.bucketsWarmed() - discarded)
-                .bucketsSkipped(report.bucketsSkipped() + discarded)
-                .build();
+        return new WarmingReport(retainedPatterns, report.bucketsWarmed() - discarded,
+                report.bucketsSkipped() + discarded);
     }
 
     private static Set<Long> writtenBuckets(Map<QueryHash, Set<Long>> writes) {
-        Set<Long> buckets = new LinkedHashSet<>();
-        writes.values().forEach(buckets::addAll);
-        return buckets;
+        return writes.values().stream().flatMap(Set::stream)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     private void invalidateBuckets(Set<Long> buckets, long bucketSeconds) {
@@ -370,11 +367,7 @@ public final class WarmingOrchestrator implements WarmCacheUseCase, WarmRecentBu
                 patternsWarmed = Math.toIntExact(writes.values().stream().filter(set -> !set.isEmpty()).count());
                 bucketsWarmed = writes.values().stream().mapToInt(Set::size).sum();
             }
-            return WarmingReport.builder()
-                    .patternsWarmed(patternsWarmed)
-                    .bucketsWarmed(bucketsWarmed)
-                    .bucketsSkipped(bucketsSkipped)
-                    .build();
+            return new WarmingReport(patternsWarmed, bucketsWarmed, bucketsSkipped);
         } catch (RuntimeException setupFailure) {
             // Failures while constructing the work set happen after consumeAll drained Layer 1.
             layer1.forEach(warmingQueue::vote);

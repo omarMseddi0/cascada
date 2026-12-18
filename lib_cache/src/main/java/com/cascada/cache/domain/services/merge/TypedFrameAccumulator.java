@@ -126,7 +126,7 @@ public final class TypedFrameAccumulator {
             return;
         }
         if (partitions.size() == 1) {
-            accumulateFrame(partitions.get(0), input, keep);
+            partitions.getFirst().accumulateFrame(readers(input), input.rowCount(), keep);
             return;
         }
         // Wait before scheduling more work so the number of retained input frames never exceeds
@@ -136,10 +136,9 @@ public final class TypedFrameAccumulator {
             awaitCompletion(framesInFlight.removeFirst());
             reusable = routingBuffers.removeFirst();
         }
-        FrameColumnReader[] columns = new FrameColumnReader[input.columnNames().size()];
-        Arrays.setAll(columns, input::columnReader);
+        var columns = readers(input);
         PartitionedFrame routedFrame = reusable == null ? new PartitionedFrame(partitions.size()) : reusable;
-        CompletableFuture<Void> routed = partitions.get(0).partitionFrame(columns, input.rowCount(), routedFrame, partitionExecutor);
+        var routed = partitions.getFirst().partitionFrame(columns, input.rowCount(), routedFrame, partitionExecutor);
         for (int partition = 0; partition < partitions.size(); partition++) {
             TypedAggregationGroups groups = partitions.get(partition);
             partitionTails.set(partition, CompletableFuture.allOf(partitionTails.get(partition), routed)
@@ -150,10 +149,10 @@ public final class TypedFrameAccumulator {
         routingBuffers.addLast(routedFrame);
     }
 
-    private static void accumulateFrame(TypedAggregationGroups groups, ResultFrame input, IntPredicate keep) {
-        FrameColumnReader[] columns = new FrameColumnReader[input.columnNames().size()];
+    private static FrameColumnReader[] readers(ResultFrame input) {
+        var columns = new FrameColumnReader[input.columnNames().size()];
         Arrays.setAll(columns, input::columnReader);
-        groups.accumulateFrame(columns, input.rowCount(), keep);
+        return columns;
     }
 
     private void completePartitions() {
@@ -218,32 +217,32 @@ public final class TypedFrameAccumulator {
         if (partitions.size() == 1 || orderedGroups.length < 65_536) {
             ResultFrameBuilder output = ResultFrame.builder().expectedRows(orderedGroups.length);
             outputSchema.columnNames().forEach(name -> output.column(name, outputSchema.columnType(name)));
-            for (int row = 0; row < orderedGroups.length; row++) {
-                if ((row & 1023) == 0) {
-                    QueryCancellation.requireCurrentActive();
-                }
-                long entry = orderedGroups[row];
-                appender.append(output, partitionOf(entry), groupOf(entry));
-            }
+            appendRows(output, orderedGroups, 0, orderedGroups.length, appender);
             return output.build();
         }
         ParallelFrameBuilder output = new ParallelFrameBuilder(outputSchema, orderedGroups.length, partitions.size());
         CompletableFuture<?>[] work = new CompletableFuture<?>[output.writerCount()];
         for (int index = 0; index < work.length; index++) {
             ResultFrameBuilder writer = output.writer(index);
-            int start = output.startRow(index), end = output.endRow(index);
-            work[index] = CompletableFuture.runAsync(QueryExecutionScope.propagate(() -> {
-                for (int row = start; row < end; row++) {
-                    if ((row & 1023) == 0) {
-                        QueryCancellation.requireCurrentActive();
-                    }
-                    long entry = orderedGroups[row];
-                    appender.append(writer, partitionOf(entry), groupOf(entry));
-                }
-            }), partitionExecutor);
+            int start = output.startRow(index);
+            int end = output.endRow(index);
+            work[index] = CompletableFuture.runAsync(
+                    QueryExecutionScope.propagate(() -> appendRows(writer, orderedGroups, start, end, appender)),
+                    partitionExecutor);
         }
         awaitCompletion(CompletableFuture.allOf(work));
         return output.build();
+    }
+
+    private void appendRows(ResultFrameBuilder writer, long[] orderedGroups, int start, int end,
+                            GroupRowAppender appender) {
+        for (int row = start; row < end; row++) {
+            if ((row & 1023) == 0) {
+                QueryCancellation.requireCurrentActive();
+            }
+            long entry = orderedGroups[row];
+            appender.append(writer, partitionOf(entry), groupOf(entry));
+        }
     }
 
     private ResultFrame buildAveragedFrame(long[] orderedGroups, List<String> averageAliases) {

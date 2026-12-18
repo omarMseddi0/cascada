@@ -280,22 +280,18 @@ public final class CascadaEngineFactory implements AutoCloseable {
     @Override
     public void close() {
         RuntimeException shutdownFailure = null;
-        try {
-            closeTasks(cacheTasks, "cache");
-        } catch (RuntimeException failure) {
-            shutdownFailure = failure;
-        }
-        try {
-            closeTasks(decodeTasks, "decode");
-        } catch (RuntimeException failure) {
-            if (shutdownFailure == null) shutdownFailure = failure;
-            else shutdownFailure.addSuppressed(failure);
-        }
-        try {
-            closeTasks(mergeTasks, "merge");
-        } catch (RuntimeException failure) {
-            if (shutdownFailure == null) shutdownFailure = failure;
-            else shutdownFailure.addSuppressed(failure);
+        var executors = List.of(Map.entry("cache", cacheTasks), Map.entry("decode", decodeTasks),
+                Map.entry("merge", mergeTasks));
+        for (var entry : executors) {
+            try {
+                closeTasks(entry.getValue(), entry.getKey());
+            } catch (RuntimeException failure) {
+                if (shutdownFailure == null) {
+                    shutdownFailure = failure;
+                } else {
+                    shutdownFailure.addSuppressed(failure);
+                }
+            }
         }
         for (AutoCloseable connection : List.of(cacheBackend, popularityTracker)) {
             try {
@@ -311,7 +307,7 @@ public final class CascadaEngineFactory implements AutoCloseable {
         if (shutdownFailure != null) throw shutdownFailure;
     }
 
-    private void closeTasks(ExecutorService tasks, String name) {
+    private static void closeTasks(ExecutorService tasks, String name) {
         tasks.shutdown();
         try {
             if (!tasks.awaitTermination(30, TimeUnit.SECONDS)) {

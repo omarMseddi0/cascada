@@ -32,7 +32,7 @@ final class SelectAggregateExtractor {
         Map<String, CompositeFormula> formulas = new LinkedHashMap<>();
 
         for (SqlNode item : select.getSelectList()) {
-            SqlNode expression = SqlTrees.unaliased(item);
+            SqlNode expression = SqlTrees.stripAlias(item);
             List<SqlBasicCall> ingredients = new ArrayList<>();
             collectAggregateCalls(expression, ingredients);
             if (ingredients.isEmpty()) {

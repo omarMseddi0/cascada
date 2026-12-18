@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlCharStringLiteral;
 import org.apache.calcite.sql.SqlIdentifier;
@@ -168,11 +169,10 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         for (SqlNode node : conjuncts) {
             var bound = TimeBoundClassifier.classify(node, timeDimensions);
             if (bound != null) {
-                for (SqlNode operand : ((SqlCall) node).getOperandList()) {
-                    if (operand instanceof SqlIdentifier identifier) {
-                        require(identifier.getSimple().equals(timeColumn));
-                    }
-                }
+                require(((SqlCall) node).getOperandList().stream()
+                        .filter(SqlIdentifier.class::isInstance)
+                        .map(SqlIdentifier.class::cast)
+                        .allMatch(identifier -> timeColumn.equals(identifier.getSimple())));
                 if (bound.start() != null) {
                     lower = lower == null ? bound.start() : Math.max(lower, bound.start());
                 }
@@ -191,53 +191,20 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         require(lower != null && upper != null);
         // Even a projected column unused by the aggregate must exist on the source.
         for (String column : referencedColumns) predicateTypes.putIfAbsent(column, CubePredicateType.ANY);
-        var keyColumnsByAlias = new HashMap<String, String>();
-        for (SqlNode item : inner.getSelectList()) {
-            if (item.getKind() == SqlKind.AS && SqlTrees.unaliased(item) instanceof SqlIdentifier identifier) {
-                String alias = SqlTrees.outputName(item);
-                String original = column(identifier, qualifier);
-                if (!alias.equals(original)) {
-                    keyColumnsByAlias.put(alias, original);
-                }
-            }
-        }
         var groupAliases = new HashSet<String>();
-        var grain = new ArrayList<String>();
-        if (inner.getGroup() != null) {
-            for (SqlNode key : inner.getGroup()) {
-                String name = column(key, qualifier);
-                if (((SqlIdentifier) key).isSimple() && keyColumnsByAlias.containsKey(name)) {
-                    require(bindings.keySet().stream().noneMatch(((SqlIdentifier) key).getSimple()::equalsIgnoreCase));
-                    groupAliases.add(name);
-                    name = keyColumnsByAlias.get(name);
-                }
-                name = resolve(bindings, name);
-                require(!name.equals(timeColumn) && !grain.contains(name));
-                grain.add(name);
-            }
-        }
+        var grain = groupingColumns(inner, qualifier, bindings, groupAliases);
         var projections = new ArrayList<CubeProjection>();
         var labels = new HashSet<String>();
         var measures = EnumSet.noneOf(CubeMeasure.class);
         String input = null;
         for (SqlNode item : inner.getSelectList()) {
-            SqlNode expression = SqlTrees.unaliased(item);
-            String label = SqlTrees.outputName(item);
-            CubeOperation operation;
-            String column;
-            if (expression instanceof SqlIdentifier) {
-                column = resolve(bindings, column(expression, qualifier));
-                require(grain.contains(column));
-                operation = CubeOperation.KEY;
+            var projection = projection(item, qualifier, bindings);
+            var operation = projection.operation();
+            if (operation == CubeOperation.KEY) {
+                require(grain.contains(projection.column()));
             } else {
-                require(expression instanceof SqlCall && item != expression);
-                SqlCall aggregate = (SqlCall) expression;
-                require(aggregate.getFunctionQuantifier() == null && aggregate.operandCount() == 1);
-                operation = CubeOperation.valueOf(aggregate.getOperator().getName().toUpperCase(Locale.ROOT));
-                require(operation != CubeOperation.KEY);
-                column = resolve(bindings, column(aggregate.operand(0), qualifier));
-                require(input == null || input.equals(column));
-                input = column;
+                require(input == null || input.equals(projection.column()));
+                input = projection.column();
                 if (operation != CubeOperation.COUNT) {
                     measures.add(CubeMeasure.SUM);
                 }
@@ -245,12 +212,9 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
                     measures.add(CubeMeasure.COUNT);
                 }
             }
+            String label = projection.label();
             require(label.matches("[A-Za-z_][A-Za-z_0-9]*") && labels.add(label.toLowerCase(Locale.ROOT)));
-            projections.add(CubeProjection.builder()
-                    .operation(operation)
-                    .column(column)
-                    .label(label)
-                    .build());
+            projections.add(projection);
         }
         require(input != null && !input.equals(timeColumn));
         SqlNodeList sort = inner.getOrderList();
@@ -271,7 +235,8 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
                 .path(path)
                 .timeColumn(timeColumn)
                 .interval(new CubeInterval(lower, upper))
-                .predicate(String.join(" AND ", predicates.stream().map(p -> "(" + p + ")").toList()))
+                .predicate(predicates.stream().map(predicate -> "(" + predicate + ")")
+                        .collect(Collectors.joining(" AND ")))
                 .predicateTypes(predicateTypes)
                 .keyFilters(allKeyFilters ? List.copyOf(keyFilters) : List.of())
                 .grain(grain)
@@ -284,6 +249,52 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
                 .outerSql(outerSql)
                 .outerRelation(outerToken)
                 .build();
+    }
+
+    private List<String> groupingColumns(SqlSelect select, String qualifier, Map<String, String> bindings,
+                                         Set<String> usedAliases) {
+        var renamedColumns = new HashMap<String, String>();
+        for (SqlNode item : select.getSelectList()) {
+            if (item.getKind() == SqlKind.AS && SqlTrees.stripAlias(item) instanceof SqlIdentifier identifier) {
+                String alias = SqlTrees.outputName(item);
+                String original = column(identifier, qualifier);
+                if (!alias.equals(original)) {
+                    renamedColumns.put(alias, original);
+                }
+            }
+        }
+        var grain = new ArrayList<String>();
+        if (select.getGroup() == null) {
+            return grain;
+        }
+        for (SqlNode key : select.getGroup()) {
+            String name = column(key, qualifier);
+            var identifier = (SqlIdentifier) key;
+            if (identifier.isSimple() && renamedColumns.containsKey(name)) {
+                require(bindings.keySet().stream().noneMatch(identifier.getSimple()::equalsIgnoreCase));
+                usedAliases.add(name);
+                name = renamedColumns.get(name);
+            }
+            name = resolve(bindings, name);
+            require(!name.equals(timeColumn) && !grain.contains(name));
+            grain.add(name);
+        }
+        return grain;
+    }
+
+    private static CubeProjection projection(SqlNode item, String qualifier, Map<String, String> bindings) {
+        SqlNode expression = SqlTrees.stripAlias(item);
+        String label = SqlTrees.outputName(item);
+        if (expression instanceof SqlIdentifier) {
+            return new CubeProjection(CubeOperation.KEY, resolve(bindings, column(expression, qualifier)), label);
+        }
+
+        require(expression instanceof SqlCall && item != expression);
+        var aggregate = (SqlCall) expression;
+        require(aggregate.getFunctionQuantifier() == null && aggregate.operandCount() == 1);
+        var operation = CubeOperation.valueOf(aggregate.getOperator().getName().toUpperCase(Locale.ROOT));
+        require(operation != CubeOperation.KEY);
+        return new CubeProjection(operation, resolve(bindings, column(aggregate.operand(0), qualifier)), label);
     }
 
     private static boolean coreSelect(SqlSelect select) {
@@ -314,7 +325,7 @@ public final class ExactCubeSqlAdapter implements ExactCubeSqlPort {
         var outputs = new HashMap<String, String>();
         var labels = new HashSet<String>();
         for (var item : items) {
-            String name = resolve(inputs, column(SqlTrees.unaliased(item), qualifier));
+            String name = resolve(inputs, column(SqlTrees.stripAlias(item), qualifier));
             String label = SqlTrees.outputName(item);
             require(labels.add(label.toLowerCase(Locale.ROOT)));
             outputs.put(label, name);

@@ -211,25 +211,7 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
                 int nextStart = 0;
                 while (nextStart < keys.size() || !pending.isEmpty()) {
                     QueryCancellation.requireCurrentActive();
-                    while (nextStart < keys.size()) {
-                        synchronized (pendingLock) {
-                            QueryCancellation.requireCurrentActive();
-                            if (pending.size() >= MAX_MGET_IN_FLIGHT) {
-                                break;
-                            }
-                            int chunkSize = Math.min(MGET_CHUNK_SIZE, keys.size() - nextStart);
-                            byte[][] chunkKeys = new byte[chunkSize][];
-                            for (int index = 0; index < chunkSize; index++) {
-                                chunkKeys[index] = toBytes(keys.get(nextStart + index));
-                            }
-                            RedisFuture<List<KeyValue<byte[], byte[]>>> future = async.mget(chunkKeys);
-                            pending.addLast(new PendingMget(nextStart, chunkSize, future));
-                            // Cancellation can run reentrantly during command submission; never await
-                            // a future added after its listener had already inspected the queue.
-                            QueryCancellation.requireCurrentActive();
-                            nextStart += chunkSize;
-                        }
-                    }
+                    nextStart = enqueueChunks(keys, nextStart, async, pending, pendingLock);
 
                     PendingMget chunk;
                     synchronized (pendingLock) {
@@ -279,6 +261,29 @@ public final class ValkeyCacheBackendAdapter implements CacheBackendPort, AutoCl
             LOGGER.fine("Valkey fetch: keys=" + keys.size() + " elapsed_ms=" + (System.nanoTime() - started) / 1_000_000.0
                     + " reply_wait_ms=" + nanos[0] / 1_000_000.0 + " decode_and_consume_ms=" + nanos[1] / 1_000_000.0);
         }
+    }
+
+    private int enqueueChunks(List<String> keys, int nextStart, RedisAsyncCommands<byte[], byte[]> async,
+                               Deque<PendingMget> pending, Object pendingLock) {
+        while (nextStart < keys.size()) {
+            synchronized (pendingLock) {
+                QueryCancellation.requireCurrentActive();
+                if (pending.size() >= MAX_MGET_IN_FLIGHT) {
+                    break;
+                }
+                int chunkSize = Math.min(MGET_CHUNK_SIZE, keys.size() - nextStart);
+                byte[][] chunkKeys = new byte[chunkSize][];
+                for (int index = 0; index < chunkSize; index++) {
+                    chunkKeys[index] = toBytes(keys.get(nextStart + index));
+                }
+                var future = async.mget(chunkKeys);
+                pending.addLast(new PendingMget(nextStart, chunkSize, future));
+                // Cancellation can run reentrantly during submission, before this future joins the queue.
+                QueryCancellation.requireCurrentActive();
+                nextStart += chunkSize;
+            }
+        }
+        return nextStart;
     }
 
     @Override

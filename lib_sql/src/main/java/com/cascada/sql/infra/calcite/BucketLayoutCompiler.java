@@ -41,7 +41,7 @@ final class BucketLayoutCompiler {
         for (SqlNode item : select.getSelectList()) {
             String label = SqlTrees.outputName(item);
             if (!outputs.add(label)) return BucketLayout.ORIGINAL;
-            SqlNode expression = SqlTrees.unaliased(item);
+            SqlNode expression = SqlTrees.stripAlias(item);
             if (expression instanceof SqlIdentifier identifier) {
                 String key = SqlTrees.lastName(identifier);
                 if (AverageIngredients.isReservedName(key) || !stored.add(key)) return BucketLayout.ORIGINAL;

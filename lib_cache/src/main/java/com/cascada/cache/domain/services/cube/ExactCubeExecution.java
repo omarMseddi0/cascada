@@ -8,7 +8,6 @@ import com.cascada.cache.domain.models.cube.CubeMeasure;
 import com.cascada.cache.domain.models.cube.CubePopulation;
 import com.cascada.cache.domain.models.cube.ExactCubeFragment;
 import com.cascada.cache.domain.models.cube.ExactCubeQuery;
-import com.cascada.cache.domain.models.cube.ExactCubeSource;
 import com.cascada.cache.domain.models.frame.ResultFrame;
 import com.cascada.cache.domain.models.key.CacheKeyFactory;
 import com.cascada.cache.domain.models.query.CanonicalQueryObject;
@@ -123,21 +122,9 @@ public final class ExactCubeExecution {
         var submitted = new ArrayList<String>();
         long planningStarted = System.nanoTime();
         long planningNanos = 0;
-        String routeReason = null;
+        String routeReason;
         try {
-            var candidates = new ArrayList<>(
-                    store.candidates(population, query.interval(), query.grain(), query.measures()));
-            if (ExactCubePlanChecker.mayNarrow(query, population)) {
-                var grain = new LinkedHashSet<>(query.grain());
-                query.keyFilters().forEach(filter -> grain.add(filter.column()));
-                candidates.addAll(store.candidates(ExactCubePlanChecker.unfiltered(population), query.interval(),
-                        List.copyOf(grain), query.measures()));
-            }
-            long closedThrough = BucketMath.floor(clock.instant().getEpochSecond(), bucketSeconds);
-            candidates.removeIf(fragment -> fragment.interval().end() > closedThrough
-                    || !ExactCubePlanChecker.compatible(query, population, fragment, bucketSeconds));
-            var certificates = certificates(population, candidates);
-            candidates.removeIf(fragment -> !fragment.sourceCertificate().equals(certificates.get(fragment.interval())));
+            var candidates = verifiedCandidates(query, population);
             var selectedPlan = ExactCubePlanner.select(query, population, candidates, bucketSeconds, own);
             planningNanos = System.nanoTime() - planningStarted;
             if (selectedPlan.isPresent()) {
@@ -153,6 +140,23 @@ public final class ExactCubeExecution {
         return executeOrdinaryRoute(routeReason, ordinaryRoute);
     }
 
+    private List<ExactCubeFragment> verifiedCandidates(ExactCubeQuery query, CubePopulation population) {
+        var candidates = new ArrayList<>(
+                store.candidates(population, query.interval(), query.grain(), query.measures()));
+        if (ExactCubePlanChecker.mayNarrow(query, population)) {
+            var grain = new LinkedHashSet<>(query.grain());
+            query.keyFilters().forEach(filter -> grain.add(filter.column()));
+            candidates.addAll(store.candidates(ExactCubePlanChecker.unfiltered(population), query.interval(),
+                    List.copyOf(grain), query.measures()));
+        }
+        long closedThrough = BucketMath.floor(clock.instant().getEpochSecond(), bucketSeconds);
+        candidates.removeIf(fragment -> fragment.interval().end() > closedThrough
+                || !ExactCubePlanChecker.compatible(query, population, fragment, bucketSeconds));
+        var certificates = certificates(population, candidates);
+        candidates.removeIf(fragment -> !fragment.sourceCertificate().equals(certificates.get(fragment.interval())));
+        return candidates;
+    }
+
     private Map<CubeInterval, String> certificates(CubePopulation population, List<ExactCubeFragment> fragments) {
         return executor.certifyBuckets(population.source(), population.timeColumn(),
                 fragments.stream().map(ExactCubeFragment::interval).distinct().toList());
@@ -166,17 +170,31 @@ public final class ExactCubeExecution {
         boolean independent = query.measures().size() == 2
                 && !plan.covers().get(CubeMeasure.SUM).equals(plan.covers().get(CubeMeasure.COUNT));
         var state = new ExactCubeState(query, independent, mergeWorkers, mergeExecutor);
+        mergePlan(query, population, plan, state, reads, submitted);
+
+        String outer = query.outerSql();
+        var result = executeOuterQuery(query, population, state.finish());
+        var current = certificates(population, reads);
+        if (reads.stream().anyMatch(fragment -> !fragment.sourceCertificate().equals(current.get(fragment.interval())))) {
+            throw new IllegalStateException("cached source population changed");
+        }
+        QueryCancellation.requireCurrentActive();
+        return new QueryResult(result, true, trace("exact-cube", "verified", reads, submitted, outer, planningNanos));
+    }
+
+    private void mergePlan(ExactCubeQuery query, CubePopulation population, ExactCubePlan plan,
+                           ExactCubeState state, List<ExactCubeFragment> reads, List<String> submitted) {
         var measuresByBucket = new LinkedHashMap<ExactCubeFragment, EnumSet<CubeMeasure>>();
         var residualMeasuresByInterval = new LinkedHashMap<CubeInterval, EnumSet<CubeMeasure>>();
         for (CubeMeasure measure : query.measures().stream().sorted().toList()) {
             for (var edge : plan.covers().get(measure)) {
-                if (edge.fragment() == null) {
-                    residualMeasuresByInterval.computeIfAbsent(edge.interval(),
-                            ignored -> EnumSet.noneOf(CubeMeasure.class)).add(measure);
-                } else {
+                if (edge.fragment() != null) {
                     measuresByBucket.computeIfAbsent(edge.fragment(),
                             ignored -> EnumSet.noneOf(CubeMeasure.class)).add(measure);
+                    continue;
                 }
+                residualMeasuresByInterval.computeIfAbsent(edge.interval(),
+                        ignored -> EnumSet.noneOf(CubeMeasure.class)).add(measure);
             }
         }
         var ranges = new LinkedHashMap<EnumSet<CubeMeasure>, List<CubeInterval>>();
@@ -209,24 +227,18 @@ public final class ExactCubeExecution {
             }
             throw failure;
         }
-        var source = population.source();
-        var result = state.finish();
-        String outer = null;
-        if (query.outerSql() != null) {
-            outer = query.outerSql();
-            var types = query.projections().stream().map(projection -> switch (projection.operation()) {
-                case KEY -> source.types().get(projection.column());
-                case SUM, COUNT -> CubeColumnType.LONG;
-                case AVG -> CubeColumnType.DOUBLE;
-            }).toList();
-            result = executor.executeWithAggregate(outer, query.outerRelation(), result, types);
+    }
+
+    private ResultFrame executeOuterQuery(ExactCubeQuery query, CubePopulation population, ResultFrame aggregate) {
+        if (query.outerSql() == null) {
+            return aggregate;
         }
-        var current = certificates(population, reads);
-        if (reads.stream().anyMatch(fragment -> !fragment.sourceCertificate().equals(current.get(fragment.interval())))) {
-            throw new IllegalStateException("cached source population changed");
-        }
-        QueryCancellation.requireCurrentActive();
-        return new QueryResult(result, true, trace("exact-cube", "verified", reads, submitted, outer, planningNanos));
+        var types = query.projections().stream().map(projection -> switch (projection.operation()) {
+            case KEY -> population.source().types().get(projection.column());
+            case SUM, COUNT -> CubeColumnType.LONG;
+            case AVG -> CubeColumnType.DOUBLE;
+        }).toList();
+        return executor.executeWithAggregate(query.outerSql(), query.outerRelation(), aggregate, types);
     }
 
     private void readBuckets(ExactCubeQuery query, CubePopulation population,

@@ -11,6 +11,7 @@ import com.cascada.cache.domain.models.query.CompositeArithmetic;
 import com.cascada.cache.domain.ports.out.LatestQueryExecutorPort;
 import com.cascada.spark.infra.configs.models.SparkSessionConfig;
 import com.cascada.spark.infra.models.spark.SessionLease;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -23,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
@@ -35,6 +37,7 @@ import org.apache.spark.sql.execution.SQLExecution;
 import org.apache.spark.sql.execution.datasources.HadoopFsRelation;
 import org.apache.spark.sql.execution.datasources.LogicalRelation;
 import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.StructField;
 import scala.Option;
 
 /** Runs physical SQL on the shared Spark/Delta session and exposes the cache's primitive frame contract.
@@ -60,9 +63,7 @@ public final class SparkDeltaQueryExecutor implements LatestQueryExecutorPort, A
         SparkSession.Builder builder = SparkSession.builder()
                 .appName(config.appName())
                 .master(config.master());
-        for (Map.Entry<String, String> property : config.sparkProperties().entrySet()) {
-            builder = builder.config(property.getKey(), property.getValue());
-        }
+        config.sparkProperties().forEach(builder::config);
         SessionLease<SparkSession> lease = SESSION_OWNERSHIP.acquire(
                 () -> org.apache.spark.SparkContext$.MODULE$.getActive().isDefined(), builder::getOrCreate);
         this.sparkSession = lease.session();
@@ -197,10 +198,10 @@ public final class SparkDeltaQueryExecutor implements LatestQueryExecutorPort, A
 
     @Override
     public Optional<CompositeArithmetic> compositeArithmetic(String ingredientSql) {
-        var integers = new HashSet<String>();
-        for (var field : sparkSession.sql(ingredientSql).schema().fields()) {
-            if (field.dataType().equals(DataTypes.IntegerType)) integers.add(field.name());
-        }
+        var integers = Arrays.stream(sparkSession.sql(ingredientSql).schema().fields())
+                .filter(field -> field.dataType().equals(DataTypes.IntegerType))
+                .map(StructField::name)
+                .collect(Collectors.toSet());
         boolean ansi = Boolean.parseBoolean(sparkSession.conf().get("spark.sql.ansi.enabled"));
         return Optional.of(new CompositeArithmetic(ansi, integers));
     }

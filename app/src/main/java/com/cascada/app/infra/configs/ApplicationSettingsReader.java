@@ -10,7 +10,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -25,53 +24,56 @@ public final class ApplicationSettingsReader {
     ApplicationSettings read(Function<String, String> environment, JsonNode configuration) {
         ApplicationSettings defaults = ApplicationSettings.defaults();
         try {
-            JsonNode server = configuration.path("server");
-            validateSection(server, "server");
-            validateSection(configuration.path("warming"), "warming");
-            validateSection(configuration.path("cacheSafety"), "cacheSafety");
-            ServerSettings ports = ServerSettings.builder()
-                    .httpPort(port(environment, "CASCADA_HTTP_PORT",
-                            integer(server, "httpPort", defaults.server().httpPort())))
-                    .grpcPort(port(environment, "CASCADA_GRPC_PORT",
-                            integer(server, "grpcPort", defaults.server().grpcPort())))
-                    .shutdownTimeout(Duration.parse(server.path("shutdownTimeout").asText("PT30S")))
-                    .build();
-            JsonNode warming = configuration.path("warming");
-            WarmingSettings warm = WarmingSettings.builder()
-                    .enabled(booleanValue(warming, "enabled", true))
-                    .interval(Duration.parse(warming.path("interval").asText("PT5M")))
-                    .lookback(Duration.parse(warming.path("lookback").asText("P7D")))
-                    .maximumPatterns(integer(warming, "maximumPatterns", defaults.warming().maximumPatterns()))
-                    .validationSql(warming.path("validationSql").textValue())
-                    .popularityRetention(Duration.parse(warming.path("popularityRetention")
-                            .asText(WarmingSettings.DEFAULT_POPULARITY_RETENTION.toString())))
-                    .build();
-            JsonNode cacheSafety = configuration.path("cacheSafety");
-            CacheSafetySettings safety = CacheSafetySettings.builder()
-                    .highCardinalityColumns(columns(cacheSafety, "highCardinalityColumns"))
-                    .liquidClusteredFilterColumns(columns(cacheSafety, "liquidClusteredFilterColumns"))
-                    .minimumCacheableTimeRangeSeconds(optionalLong(cacheSafety, "minimumCacheableTimeRangeSeconds"))
-                    .maximumCachedRows(integer(cacheSafety, "maximumCachedRows",
-                            CacheSafetySettings.DEFAULT_MAXIMUM_CACHED_ROWS))
-                    .build();
-            List<TableSettings> tables = configuration.has("tables")
-                    ? JSON.convertValue(configuration.get("tables"), JSON.getTypeFactory().constructCollectionType(List.class, TableSettings.class))
-                    : List.of();
-            return ApplicationSettings.builder()
-                    .server(ports)
-                    .warming(warm)
-                    .tables(tables)
-                    .cacheSafety(safety)
-                    .build();
+            var server = SettingValues.section(configuration, "server");
+            var warming = SettingValues.section(configuration, "warming");
+            var cacheSafety = SettingValues.section(configuration, "cacheSafety");
+            var ports = readServer(server, environment, defaults.server());
+            var warm = readWarming(warming, defaults.warming());
+            var safety = readCacheSafety(cacheSafety);
+            return new ApplicationSettings(ports, warm, readTables(configuration), safety);
         } catch (IllegalArgumentException | java.time.DateTimeException failure) {
             throw new ConfigurationException("Invalid application configuration", failure);
         }
     }
-    private static void validateSection(JsonNode section, String name) {
-        if (!section.isMissingNode() && !section.isObject()) {
-            throw new IllegalArgumentException(name + " must be an object");
-        }
+
+    private static ServerSettings readServer(JsonNode server, Function<String, String> environment,
+                                             ServerSettings defaults) {
+        return new ServerSettings(
+                port(environment, "CASCADA_HTTP_PORT", integer(server, "httpPort", defaults.httpPort())),
+                port(environment, "CASCADA_GRPC_PORT", integer(server, "grpcPort", defaults.grpcPort())),
+                Duration.parse(server.path("shutdownTimeout").asText("PT30S")));
     }
+
+    private static WarmingSettings readWarming(JsonNode warming, WarmingSettings defaults) {
+        return WarmingSettings.builder()
+                .enabled(booleanValue(warming, "enabled", true))
+                .interval(Duration.parse(warming.path("interval").asText("PT5M")))
+                .lookback(Duration.parse(warming.path("lookback").asText("P7D")))
+                .maximumPatterns(integer(warming, "maximumPatterns", defaults.maximumPatterns()))
+                .validationSql(warming.path("validationSql").textValue())
+                .popularityRetention(Duration.parse(warming.path("popularityRetention")
+                        .asText(WarmingSettings.DEFAULT_POPULARITY_RETENTION.toString())))
+                .build();
+    }
+
+    private static CacheSafetySettings readCacheSafety(JsonNode cacheSafety) {
+        return CacheSafetySettings.builder()
+                .highCardinalityColumns(columns(cacheSafety, "highCardinalityColumns"))
+                .liquidClusteredFilterColumns(columns(cacheSafety, "liquidClusteredFilterColumns"))
+                .minimumCacheableTimeRangeSeconds(optionalLong(cacheSafety, "minimumCacheableTimeRangeSeconds"))
+                .maximumCachedRows(integer(cacheSafety, "maximumCachedRows",
+                        CacheSafetySettings.DEFAULT_MAXIMUM_CACHED_ROWS))
+                .build();
+    }
+
+    private static List<TableSettings> readTables(JsonNode configuration) {
+        if (!configuration.has("tables")) {
+            return List.of();
+        }
+        var type = JSON.getTypeFactory().constructCollectionType(List.class, TableSettings.class);
+        return JSON.convertValue(configuration.get("tables"), type);
+    }
+
     private static Set<String> columns(JsonNode section, String name) {
         JsonNode values = section.path(name);
         if (!values.isMissingNode() && !values.isArray()) {

@@ -1,12 +1,13 @@
 package com.cascada.spark.infra.configs;
 
 import com.cascada.spark.infra.configs.models.SparkSessionConfig;
+import com.cascada.sparkconfig.domain.models.SparkReference;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.function.Function;
-import com.cascada.sparkconfig.domain.models.SparkReference;
-import java.util.LinkedHashSet;
-import java.util.Arrays;
+import java.util.stream.Collectors;
 
 /**
  * Builds a {@link SparkSessionConfig} the same way {@code spark_manager.py} /
@@ -127,10 +128,10 @@ public final class SparkSessionConfigBuilder {
 
     /** The trimmed, non-empty, de-duplicated entries of a comma-separated Spark property, in order. */
     private LinkedHashSet<String> commaList(String key) {
-        LinkedHashSet<String> values = new LinkedHashSet<>();
-        Arrays.stream(properties.getOrDefault(key, "").split(","))
-                .map(String::trim).filter(value -> !value.isEmpty()).forEach(values::add);
-        return values;
+        return Arrays.stream(properties.getOrDefault(key, "").split(","))
+                .map(String::trim)
+                .filter(value -> !value.isEmpty())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     private void synchronizeVeloxExtensions() {

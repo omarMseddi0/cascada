@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
-/** Protects the identity module's value objects from framework and adapter dependencies. */
+/** Protects the query identity value objects from framework and adapter dependencies. */
 class IdentityDomainPurityTest {
 
     private static JavaClasses domainClasses;

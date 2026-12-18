@@ -270,11 +270,7 @@ public final class CacheExecutionEngine {
                         cachedKeys, cachedBucketStarts, merge, vanishedBucketStarts,
                         cachedKeys.size() == 1 && !gapPlan.hasGaps())), executor);
 
-        CompletableFuture<ResultFrame> gapFuture = gapPlan.hasGaps()
-                ? CompletableFuture.supplyAsync(
-                        QueryExecutionScope.propagate(() -> executeSql(gapQueryRewriter.buildGapQuery(
-                                canonicalObject.physicalSql(), gapPlan))), executor)
-                : CompletableFuture.completedFuture(ResultFrame.empty());
+        var gapFuture = submitGap(canonicalObject, gapPlan);
 
         try {
             cacheFuture.join();
@@ -288,16 +284,13 @@ public final class CacheExecutionEngine {
 
         // Expired or evicted buckets are absent from the original gap plan. Start their recovery
         // before joining the original gap so both Spark queries can overlap.
-        CompletableFuture<ResultFrame> recoveryFuture = recoverVanishedBuckets(canonicalObject, vanishedBucketStarts);
-
-        ResultFrame gapFrame = gapFuture.join();
+        var recoveryFuture = vanishedBucketStarts.isEmpty() ? null : submitGap(canonicalObject,
+                new GapPlan(Optional.empty(), vanishedBucketStarts, Optional.empty()));
         if (gapPlan.hasGaps()) {
-            merge.add(gapFrame);
+            merge.add(gapFuture.join());
         }
-
-        ResultFrame recoveredFrame = recoveryFuture.join();
-        if (!vanishedBucketStarts.isEmpty()) {
-            merge.add(recoveredFrame);
+        if (recoveryFuture != null) {
+            merge.add(recoveryFuture.join());
         }
 
         try {
@@ -354,14 +347,12 @@ public final class CacheExecutionEngine {
         }
     }
 
-    private CompletableFuture<ResultFrame> recoverVanishedBuckets(CanonicalQueryObject query,
-                                                                  List<Long> vanishedBucketStarts) {
-        if (vanishedBucketStarts.isEmpty()) {
+    private CompletableFuture<ResultFrame> submitGap(CanonicalQueryObject query, GapPlan plan) {
+        if (!plan.hasGaps()) {
             return CompletableFuture.completedFuture(ResultFrame.empty());
         }
         return CompletableFuture.supplyAsync(
-                QueryExecutionScope.propagate(() -> executeSql(gapQueryRewriter.buildGapQuery(
-                        query.physicalSql(), new GapPlan(Optional.empty(), vanishedBucketStarts, Optional.empty())))),
+                QueryExecutionScope.propagate(() -> executeSql(gapQueryRewriter.buildGapQuery(query.physicalSql(), plan))),
                 executor);
     }
 

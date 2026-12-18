@@ -65,7 +65,7 @@ final class SqlTrees {
                 && AggregateFunction.fromSqlName(call.getOperator().getName()).isPresent();
     }
 
-    /** {@code relation AS alias} (with or without a column list) is read as {@code relation}. */
+    /** Unwraps {@code AS} for a projected expression or a relation, including relation column aliases. */
     static SqlNode stripAlias(SqlNode node) {
         if (node != null && node.getKind() == SqlKind.AS && node instanceof SqlCall call) {
             return call.operand(0);
@@ -80,11 +80,6 @@ final class SqlTrees {
 
     static boolean isTimeColumn(SqlIdentifier identifier, TimeDimensionMap dimensions) {
         return dimensions.isTimeColumn(lastName(identifier));
-    }
-
-    /** The projection item without its alias. */
-    static SqlNode unaliased(SqlNode item) {
-        return item.getKind() == SqlKind.AS && item instanceof SqlCall as ? as.operand(0) : item;
     }
 
     /**
